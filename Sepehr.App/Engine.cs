@@ -18,6 +18,8 @@ public sealed class Engine : IDisposable
     public event Action? Stopped;
     public Process? Process { get; private set; }
     private SafeLog? safeLog;
+    private readonly object logLock=new();
+    private readonly Queue<string> recentErrors=new();
     private string? runtime;
     private IntPtr job;
     private bool stopping;
@@ -83,7 +85,8 @@ public sealed class Engine : IDisposable
     public async Task Start(Profile profile,ConnectOptions options,CancellationToken cancel)
     {
         if(Running)throw new InvalidOperationException("اتصال قبلی را متوقف کن.");
-        VerifyCore();options.Validate();SystemMode=options.SystemMode;LastProbe=null;safeLog=new(profile,options);stopping=false;
+        lock(logLock){recentErrors.Clear();safeLog=new(profile,options);}
+        VerifyCore();options.Validate();SystemMode=options.SystemMode;LastProbe=null;stopping=false;
         if(options.SystemMode && !IsAdmin)throw new InvalidOperationException("حالت کل سیستم به اجرای Administrator نیاز دارد.");
         if(!options.SystemMode && File.Exists(StatePath))throw new InvalidOperationException("ابتدا حفاظت قبلی کل سیستم را با دکمه بازگردانی آزاد کن.");
         Status?.Invoke("یافتن سرور با DNS رمزگذاری‌شده…");
@@ -150,7 +153,20 @@ public sealed class Engine : IDisposable
             Status?.Invoke("متصل • IP خروجی "+address);
         }
     }
-    private void ReadLog(string? raw) { if(raw!=null)Log?.Invoke(safeLog!.Parse(raw)); }
+    private void ReadLog(string? raw)
+    {
+        if(raw==null)return;
+        LogEntry entry;
+        lock(logLock) {
+            entry=safeLog!.Parse(raw);
+            if(entry.Level=="خطا") {recentErrors.Enqueue(entry.Message);while(recentErrors.Count>12)recentErrors.Dequeue();}
+        }
+        Log?.Invoke(entry);
+    }
+    public string ExplainFailure(Exception error)
+    {
+        lock(logLock)return ConnectionFailure.Describe(error,recentErrors,s=>safeLog?.Redact(s)??s);
+    }
     public async Task Check(string path,CancellationToken cancel=default)
     {
         var start=new ProcessStartInfo(CorePath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};

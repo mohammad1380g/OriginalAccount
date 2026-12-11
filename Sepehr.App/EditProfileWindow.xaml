@@ -1,0 +1,31 @@
+<Window x:Class="Sepehr.App.EditProfileWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="ویرایش کانفیگ" Width="610" Height="720" MinWidth="460" MinHeight="440" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FlowDirection="RightToLeft">
+ <Grid Margin="24">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,16">
+   <TextBlock Text="ویرایش کانفیگ" FontSize="24" FontWeight="SemiBold"/>
+   <TextBlock x:Name="ProtocolText" Style="{StaticResource Hint}"/>
+  </StackPanel>
+  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+   <Border Style="{StaticResource Panel}" Padding="18">
+    <StackPanel>
+     <TextBlock Text="نام کانفیگ"/>
+     <TextBox x:Name="ProfileName" MaxLength="160" AutomationProperties.Name="نام کانفیگ"/>
+     <StackPanel x:Name="RemoteFields"/>
+     <StackPanel x:Name="CredentialsPanel">
+      <TextBlock Text="نام کاربری"/>
+      <TextBox x:Name="Username" FlowDirection="LeftToRight" MaxLength="2048" AutomationProperties.Name="نام کاربری سرور"/>
+      <TextBlock Text="رمز عبور"/>
+      <PasswordBox x:Name="Password" FlowDirection="LeftToRight" MaxLength="4096" AutomationProperties.Name="رمز عبور سرور"/>
+     </StackPanel>
+     <TextBlock x:Name="SecurityHint" Style="{StaticResource Hint}"/>
+     <TextBlock x:Name="ErrorText" Foreground="#9C3E27" Margin="0,12,0,0"/>
+    </StackPanel>
+   </Border>
+  </ScrollViewer>
+  <WrapPanel Grid.Row="2" Margin="0,18,0,0">
+   <Button Content="ذخیره تغییرات" Style="{StaticResource Primary}" IsDefault="True" Click="SaveClick"/>
+   <Button Content="انصراف" IsCancel="True"/>
+  </WrapPanel>
+ </Grid>
+</Window>

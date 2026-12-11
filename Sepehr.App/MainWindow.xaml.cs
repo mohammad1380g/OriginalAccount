@@ -105,6 +105,20 @@ public partial class MainWindow : Window
         if(MessageBox.Show("پروفایل انتخاب‌شده از این حساب حذف شود؟","حذف پروفایل",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
         profiles.Remove(Selected);ProfileList.SelectedItem=profiles.FirstOrDefault();Save();
     }
+    void EditProfileClick(object sender,RoutedEventArgs e)
+    {
+        if(busy||engine.Running)return;
+        try {
+            var original=Selected??throw new InvalidOperationException("اول یک کانفیگ انتخاب کن.");
+            var editor=new EditProfileWindow(original){Owner=this};
+            if(editor.ShowDialog()!=true || editor.EditedProfile is not Profile edited)return;
+            var index=profiles.IndexOf(original);var next=profiles.ToList();next[index]=edited;
+            // Persist first: a storage failure leaves the existing profile unchanged.
+            if(!preview)PrivateStore.Save(new(){Profiles=next,Options=Options(),Selected=edited.Id});
+            profiles[index]=edited;ProfileList.SelectedItem=edited;
+            ActionMessage.Text="تغییرات ذخیره شد؛ می‌توانی «تست اتصال / پینگ» را بزنـی.";
+        }catch(Exception ex){ActionMessage.Text=ex.Message;}
+    }
     void ModeChanged(object? sender,RoutedEventArgs? e)
     {
         if(!initialized)return;
@@ -141,7 +155,7 @@ public partial class MainWindow : Window
             StatusText.Text="تست پایان یافت • اتصال فعال نیست";
         } catch(Exception ex) {
             ProbeResultText.Text="تست ناموفق؛ اتصال کل سیستم فعال نشده است.";
-            ActionMessage.Text=ex.Message;AddLog(new(DateTime.Now,"خطا","",ex.Message));StatusText.Text="تست اتصال ناموفق";
+            var message=engine.ExplainFailure(ex);ActionMessage.Text=message;AddLog(new(DateTime.Now,"خطا","",message));StatusText.Text="تست اتصال ناموفق";
         } finally {
             testing=false;connectCancel?.Dispose();connectCancel=null;RefreshProtection();SetBusy(false);
         }
@@ -159,12 +173,13 @@ public partial class MainWindow : Window
             protectionVerified=options.SystemMode;
             RefreshProtection();SetBusy(false);
         }catch(OperationCanceledException){engine.Stop();StatusText.Text="اتصال متوقف شد.";RefreshProtection();SetBusy(false);}
-        catch(Exception ex){engine.Stop();protectionVerified=false;ActionMessage.Text=ex.Message;AddLog(new(DateTime.Now,"خطا","",ex.Message));StatusText.Text="اتصال برقرار نشد";RefreshProtection();SetBusy(false);}
+        catch(Exception ex){engine.Stop();protectionVerified=false;var message=engine.ExplainFailure(ex);ActionMessage.Text=message;AddLog(new(DateTime.Now,"خطا","",message));StatusText.Text="اتصال برقرار نشد";RefreshProtection();SetBusy(false);}
     }
     void SetBusy(bool value)
     {
         busy=value;ConnectButton.IsEnabled=!value&&!engine.Running&&!preview;StopButton.IsEnabled=value||engine.Running;
         TestConnectionButton.IsEnabled=!value&&!engine.Running&&!preview;
+        EditProfileButton.IsEnabled=!value&&!engine.Running;
         ProfileList.IsEnabled=!value&&!engine.Running;SystemMode.IsEnabled=!value&&!engine.Running;LocalMode.IsEnabled=!value&&!engine.Running;RemoveButton.IsEnabled=!value&&!engine.Running;
         ConnectButton.Content=value?(testing?"آزمون در حال اجرا…":"در حال اتصال…"):"اتصال";
         TestConnectionButton.Content=value&&testing?"در حال تست…":"تست اتصال / پینگ";

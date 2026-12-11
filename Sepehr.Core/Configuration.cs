@@ -65,7 +65,9 @@ public static class Configuration
             ["inbounds"]=inbounds,
             ["outbounds"]=profile.IsEndpoint ? new JsonArray() : new JsonArray(outbound),
             ["endpoints"]=profile.IsEndpoint ? new JsonArray(outbound) : new JsonArray(),
-            ["route"]=new JsonObject { ["rules"]=rules, ["final"]="proxy", ["auto_detect_interface"]=true, ["default_domain_resolver"]="secure-dns" }
+            // TUN needs interface binding to avoid routing back into itself. Local mode
+            // must respect the OS route, including an existing VPN's virtual adapter.
+            ["route"]=new JsonObject { ["rules"]=rules, ["final"]="proxy", ["auto_detect_interface"]=options.SystemMode, ["default_domain_resolver"]="secure-dns" }
         };
     }
 

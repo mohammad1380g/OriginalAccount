@@ -58,6 +58,43 @@ safe.Parse("INFO [123 0ms] outbound connection to www.example.com:443");
 Assert(safe.Parse("ERROR [123 500ms] connection refused").Domain=="www.example.com","Domain correlated to error connection ID");
 Assert(SafeLog.Csv("=HYPERLINK(\"bad\")").StartsWith("\"'="),"CSV formula injection prevented");
 
+var originalProxyJson=proxy.Outbound.ToJsonString();
+var changed=ProfileEditor.Apply(proxy,"Edited proxy",[new("new.example",12345)],"new@user","new:p@ss word");
+Assert(changed.Id==proxy.Id && changed.Outbound["server"]!.GetValue<string>()=="new.example" && changed.Outbound["server_port"]!.GetValue<int>()==12345 && changed.Outbound["password"]!.GetValue<string>()=="new:p@ss word","Edit endpoint and credentials without URI encoding");
+changed.Notes.Add("new note");
+Assert(proxy.Outbound.ToJsonString()==originalProxyJson && !proxy.Notes.Contains("new note"),"Editor does not mutate original profile or notes");
+Reject(()=>ProfileEditor.Apply(proxy,"Bad",[new("http://new.example:80",80)],"u","p"),"Editor rejects URL in host field");
+Reject(()=>ProfileEditor.Apply(proxy,"Bad",[new("new.example",65536)],"u","p"),"Editor rejects out-of-range port");
+Reject(()=>ProfileEditor.Apply(proxy,"Bad",[new("new.example",80)],"u","p\nInjected"),"Editor rejects credential control characters");
+Reject(()=>ProfileEditor.Apply(proxy,"Bad",[new("new.example",80)],"","password"),"Editor rejects password without username");
+Assert(proxy.Outbound.ToJsonString()==originalProxyJson,"Invalid edits leave original credentials intact");
+var noAuth=ProfileEditor.Apply(proxy,"No auth",[new("new.example",80)],"","");
+Assert(noAuth.Outbound["username"]==null && noAuth.Outbound["password"]==null,"Editor can clear optional proxy authentication");
+var tlsProxy=Importers.Proxy("https://test:fakepass@proxy.example:443");
+var changedTls=ProfileEditor.Apply(tlsProxy,"TLS",[new("new.example",8443)],"test","fakepass");
+Assert(changedTls.Outbound["tls"]!["server_name"]!.GetValue<string>()=="new.example" && changedTls.Outbound["tls"]!["enabled"]!.GetValue<bool>() && changedTls.Outbound["tls"]!["insecure"]==null,"HTTPS hostname edit keeps certificate validation enabled");
+var pinnedTls=ProfileEditor.Apply(tlsProxy,"TLS IP",[new("192.0.2.3",443)],"test","fakepass");
+Assert(pinnedTls.Outbound["tls"]!["server_name"]!.GetValue<string>()=="proxy.example","HTTPS IP pin preserves original certificate identity");
+var changedWg=ProfileEditor.Apply(wireguard,"WG edited",[new("wg.example",51821)],"","");
+Assert(changedWg.Outbound["private_key"]!.GetValue<string>()==secret && changedWg.Outbound["peers"]![0]!["public_key"]!.GetValue<string>()==publicKey && changedWg.Outbound["peers"]![0]!["allowed_ips"]!.ToJsonString()==wireguard.Outbound["peers"]![0]!["allowed_ips"]!.ToJsonString() && !changedWg.Outbound["system"]!.GetValue<bool>(),"WireGuard endpoint edit preserves keys, allowed IPs and userspace mode");
+var multiVpn=Importers.OpenVpn(ovpn+"remote 192.0.2.21 443 tcp-client\n","Multi VPN");
+var changedVpn=ProfileEditor.Apply(multiVpn,"VPN edited",[new("first.example",1195),new("second.example",444)],"updated-user","updated-pass");
+Assert(changedVpn.Outbound["servers"]![0]!["network"]!.GetValue<string>()=="udp" && changedVpn.Outbound["servers"]![1]!["network"]!.GetValue<string>()=="tcp" && JsonNode.DeepEquals(changedVpn.Outbound["tls"],multiVpn.Outbound["tls"]),"OpenVPN multi-server edit preserves transports, CA and certificate identity");
+Reject(()=>ProfileEditor.Apply(multiVpn,"Missing auth",[new("first.example",1194),new("second.example",443)],"",""),"Editor preserves required OpenVPN authentication");
+Reject(()=>ProfileEditor.Apply(multiVpn,"Missing remote",[new("first.example",1194)],"u","p"),"Editor preserves every OpenVPN remote");
+Assert(ProfileEditor.ValidateHost("  PROXY.example ")=="proxy.example","Editor normalizes host input");
+Reject(()=>ProfileEditor.ValidateHost("::1"),"Editor rejects unsupported IPv6 upstream");
+
+var sslWrapper=new HttpRequestException("The SSL connection could not be established",new IOException("Unexpected EOF"));
+var explained=ConnectionFailure.Describe(sslWrapper,["ERROR no Proxy-Authorization header","ERROR dial tcp: connectex: An attempt was made to access a socket in a way forbidden by its access permissions. user@test pass:word"],safe.Redact);
+Assert(explained.Contains("اجازه اتصال سوکت") && explained.Contains("Unexpected EOF") && !explained.Contains("pass:word") && !explained.Contains("user@test"),"Socket denial takes precedence over SSL wrapper with credentials redacted");
+Assert(!ConnectionFailure.Describe(sslWrapper,["ERROR no Proxy-Authorization header"],safe.Redact).Contains("احراز هویت پروکسی پذیرفته نشد"),"Local authentication challenge is not an upstream password error");
+Assert(ConnectionFailure.Describe(sslWrapper,["ERROR upstream proxy: 407 Proxy Authentication Required"],safe.Redact).Contains("احراز هویت"),"Actual upstream 407 explains credential failure");
+Assert(ConnectionFailure.Describe(new InvalidOperationException("validation failed"),["ERROR 407"],safe.Redact)=="validation failed","Old core errors cannot override validation errors");
+var localSecretLog=new SafeLog(proxy,new(){LocalUsername="probe-user",LocalPassword="probe-password"});
+Assert(!localSecretLog.Redact("probe-user probe-password").Contains("probe-"),"Probe credentials both redacted");
+Assert(config["route"]!["auto_detect_interface"]!.GetValue<bool>(),"System TUN retains interface binding to avoid route loops");
+
 var probeOptions=ConnectionProbe.LocalOptions(30555);
 var secondProbeOptions=ConnectionProbe.LocalOptions(30555);
 Assert(!probeOptions.SystemMode && probeOptions.ListenAddress=="127.0.0.1" && probeOptions.ListenPort==30555 && probeOptions.LocalPassword.Length>=12 && probeOptions.LocalPassword!=secondProbeOptions.LocalPassword,"Probe uses temporary authenticated loopback settings");
@@ -66,6 +103,7 @@ foreach(var profile in new[]{proxy,wireguard,openvpn}) {
  var generated=Configuration.Build(profile,probeOptions,probePins,[]);
  var listeners=generated["inbounds"]!.AsArray();
  Assert(listeners.Count==1 && listeners[0]!["type"]!.GetValue<string>()=="mixed" && !listeners[0]!["set_system_proxy"]!.GetValue<bool>() && listeners[0]!["listen"]!.GetValue<string>()=="127.0.0.1" && listeners[0]!["users"]!.AsArray().Count==1,"Probe config has no TUN or system proxy: "+profile.Kind);
+ Assert(!generated["route"]!["auto_detect_interface"]!.GetValue<bool>() && generated["route"]!["final"]!.GetValue<string>()=="proxy" && generated["dns"]!["servers"]![0]!["detour"]!.GetValue<string>()=="proxy","Local probe respects OS/VPN route and keeps DNS through proxy: "+profile.Kind);
 }
 using(var handler=new ProbeHandler(HttpStatusCode.OK,"fl=test\nip=198.51.100.55\n"))
 using(var client=new HttpClient(handler)) {

@@ -66,6 +66,7 @@
        <StackPanel>
         <TextBlock Text="انتخاب مسیر اتصال" FontSize="18" FontWeight="SemiBold"/>
         <ComboBox x:Name="ProfileList" SelectionChanged="ProfileChanged" FlowDirection="LeftToRight" AutomationProperties.Name="اتصال ذخیره‌شده"/>
+        <Button x:Name="EditProfileButton" Content="ویرایش کانفیگ" Click="EditProfileClick" HorizontalAlignment="Left" Margin="0,0,0,12"/>
         <TextBlock x:Name="ProfileNotes" Style="{StaticResource Hint}" Margin="0,0,0,12" Text="هنوز اتصالی اضافه نکرده‌ای."/>
         <StackPanel x:Name="AuthPanel" Visibility="Collapsed">
          <TextBlock Text="نام کاربری OpenVPN"/>

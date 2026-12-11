@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>AghaMamadVPN</AssemblyName>
     <Product>OriginalAccount - فیلترشکن آقا ممد</Product><Title>فیلترشکن آقا ممد</Title><Company>OriginalAccount</Company>
     <ApplicationManifest Condition="'$(PreviewBuild)' != 'true'">app.manifest</ApplicationManifest>
-    <ApplicationManifest Condition="'$(PreviewBuild)' == 'true'">preview.manifest</ApplicationManifest><Version>0.1.2</Version>
+    <ApplicationManifest Condition="'$(PreviewBuild)' == 'true'">preview.manifest</ApplicationManifest><Version>0.1.3</Version>
     <PublishSingleFile>true</PublishSingleFile><SelfContained>true</SelfContained><RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract><EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>

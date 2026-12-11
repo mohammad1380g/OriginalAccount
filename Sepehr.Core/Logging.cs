@@ -18,6 +18,7 @@ public sealed class SafeLog
             }
         }
         Walk(profile.Outbound); if(options.LocalPassword.Length>0)result.Add(options.LocalPassword);
+        if(options.LocalUsername.Length>0)result.Add(options.LocalUsername);
         secrets=result.Distinct().OrderByDescending(s=>s.Length).ToArray();
     }
     public string Redact(string value)
