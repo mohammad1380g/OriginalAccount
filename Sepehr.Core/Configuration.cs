@@ -6,9 +6,19 @@ namespace Sepehr.Core;
 public static class Configuration
 {
     public const string TunName = "SepehrTun";
-    public static JsonObject Build(Profile profile, ConnectOptions options, IReadOnlyList<RemotePin> pins, IEnumerable<string> managementPeers)
+    public static JsonObject DnsTestTransport(Profile profile,ConnectOptions options,IReadOnlyList<RemotePin> pins)
+    {
+        if(options.SystemMode || options.ListenAddress!="127.0.0.1" || string.IsNullOrWhiteSpace(options.LocalUsername) || options.LocalPassword.Length<12)throw new InvalidOperationException("تست DNS باید محلی و با رمز موقت باشد.");
+        var config=Build(profile,options,pins,[]);
+        config["route"]!["rules"]=new JsonArray(new JsonObject{["action"]="route",["outbound"]="proxy"});
+        config["log"]=new JsonObject{["disabled"]=true};return config;
+    }
+    public static JsonObject Build(Profile profile, ConnectOptions options, IReadOnlyList<RemotePin> pins, IEnumerable<string> managementPeers, TrafficApi? traffic=null)
     {
         options.Validate();
+        bool remoteDns=options.Dns.UseProxyResolver;
+        if(remoteDns && profile.Kind is not ("HTTP" or "HTTPS" or "SOCKS5"))throw new InvalidOperationException("DNS خود پروکسی فقط برای HTTP، HTTPS و SOCKS5 قابل استفاده است؛ برای WireGuard/OpenVPN یک DNS مشخص انتخاب کن.");
+        if((!remoteDns || options.Routing.AllowsDirect) && options.Dns.ViaProxy && options.Dns.Protocol=="udp" && !profile.SupportsUdp)throw new InvalidOperationException("این پروکسی UDP ندارد؛ برای DNS نوع HTTPS یا TCP را انتخاب کن یا مسیر DNS را مستقیم قرار بده.");
         if(profile.NeedsCredentials && (string.IsNullOrEmpty(profile.Outbound["username"]?.GetValue<string>()) || string.IsNullOrEmpty(profile.Outbound["password"]?.GetValue<string>())))
             throw new InvalidOperationException("نام کاربری و رمز OpenVPN لازم است.");
         var outbound = (JsonObject)profile.Outbound.DeepClone();
@@ -26,7 +36,10 @@ public static class Configuration
             return m;
         }
         var inbounds=new JsonArray(Mixed("local",options.ListenAddress,options.ListenPort,true));
-        if(!IPAddress.IsLoopback(IPAddress.Parse(options.ListenAddress)))
+        if(options.HealthPort>0) {
+            var health=Mixed("health","127.0.0.1",options.HealthPort,false);
+            health["users"]=new JsonArray(new JsonObject {["username"]="health",["password"]=options.HealthPassword});inbounds.Add(health);
+        }else if(!IPAddress.IsLoopback(IPAddress.Parse(options.ListenAddress)))
             inbounds.Add(Mixed("health","127.0.0.1",2081,false));
         if(options.SystemMode)
         {
@@ -50,25 +63,61 @@ public static class Configuration
         rules.Add(new JsonObject { ["port"]=53, ["action"]="hijack-dns" });
         rules.Add(new JsonObject { ["action"]="sniff", ["timeout"]="500ms" });
         rules.Add(new JsonObject { ["ip_version"]=6, ["action"]="reject" });
-        if(!profile.SupportsUdp) rules.Add(new JsonObject { ["network"]="udp", ["action"]="reject" });
-        // Resolve domain destinations with our proxied DoH, rather than delegating to an HTTP/SOCKS provider's resolver.
-        rules.Add(new JsonObject { ["action"]="resolve", ["strategy"]="ipv4_only" });
-        return new JsonObject {
-            ["log"]=new JsonObject { ["level"]="info", ["timestamp"]=true, ["disabled"]=false },
+        // Resolve proxy destinations with the selected DNS, never with the HTTP/SOCKS provider.
+        // Resolution follows matching, so explicitly blocked domains need not be queried first.
+        if(options.HealthPort>0) {
+            if(!remoteDns)rules.Add(new JsonObject {["inbound"]=JsonTools.Array(["health"]),["action"]="resolve",["strategy"]="ipv4_only"});
+            rules.Add(new JsonObject {["inbound"]=JsonTools.Array(["health"]),["action"]="route",["outbound"]="proxy"});
+        }
+        foreach(var rule in options.Routing.Rules.Where(r=>r.Enabled)) {
+            var match=new JsonObject();
+            if(rule.Kind=="process")match["process_path"]=JsonTools.Array([System.IO.Path.GetFullPath(rule.Target)]);
+            else match[rule.IncludeSubdomains?"domain_suffix":"domain"]=JsonTools.Array([ProfileEditor.ValidateHost(rule.Target)]);
+            if(rule.Action=="proxy" && !profile.SupportsUdp) {
+                var reject=(JsonObject)match.DeepClone();reject["network"]="udp";reject["action"]="reject";rules.Add(reject);
+            }
+            if(rule.Action!="block" && (!remoteDns || rule.Action=="direct")) {var resolve=(JsonObject)match.DeepClone();resolve["action"]="resolve";resolve["strategy"]="ipv4_only";resolve["server"]="secure-dns";rules.Add(resolve);}
+            match["action"]=rule.Action=="block"?"reject":"route";
+            if(rule.Action!="block")match["outbound"]=rule.Action;
+            rules.Add(match);
+        }
+        if(options.Routing.DefaultAction=="block")rules.Add(new JsonObject {["action"]="reject"});
+        else {
+            if(options.Routing.DefaultAction=="proxy" && !profile.SupportsUdp)rules.Add(new JsonObject {["network"]="udp",["action"]="reject"});
+            if(!remoteDns || options.Routing.DefaultAction=="direct")rules.Add(new JsonObject {["action"]="resolve",["strategy"]="ipv4_only",["server"]="secure-dns"});
+        }
+        var dns=options.Dns;
+        var dnsServer=new JsonObject {["type"]=dns.Protocol,["tag"]="secure-dns",["server"]=dns.Server,["server_port"]=dns.Port};
+        if(dns.ViaProxy)dnsServer["detour"]="proxy";
+        if(dns.Protocol=="https") {dnsServer["path"]=dns.Path;dnsServer["tls"]=new JsonObject {["enabled"]=true,["server_name"]=dns.ServerName};}
+        var outbounds=profile.IsEndpoint?new JsonArray():new JsonArray(outbound);
+        if(options.Routing.AllowsDirect)outbounds.Add(new JsonObject {["type"]="direct",["tag"]="direct"});
+        var config=new JsonObject {
+            ["log"]=new JsonObject { ["level"]=options.Routing.DetailedLogs?"debug":"info", ["timestamp"]=true, ["disabled"]=false },
             ["dns"]=new JsonObject {
-                ["servers"]=new JsonArray(new JsonObject {
-                    ["type"]="https", ["tag"]="secure-dns", ["server"]="1.1.1.1", ["server_port"]=443,
-                    ["path"]="/dns-query", ["tls"]=new JsonObject { ["enabled"]=true, ["server_name"]="cloudflare-dns.com" }, ["detour"]="proxy"
-                }),
+                ["servers"]=new JsonArray(dnsServer),
                 ["final"]="secure-dns", ["strategy"]="ipv4_only"
             },
             ["inbounds"]=inbounds,
-            ["outbounds"]=profile.IsEndpoint ? new JsonArray() : new JsonArray(outbound),
+            ["outbounds"]=outbounds,
             ["endpoints"]=profile.IsEndpoint ? new JsonArray(outbound) : new JsonArray(),
             // TUN needs interface binding to avoid routing back into itself. Local mode
             // must respect the OS route, including an existing VPN's virtual adapter.
-            ["route"]=new JsonObject { ["rules"]=rules, ["final"]="proxy", ["auto_detect_interface"]=options.SystemMode, ["default_domain_resolver"]="secure-dns" }
+            ["route"]=new JsonObject { ["rules"]=rules, ["final"]=options.Routing.DefaultAction=="direct"?"direct":"proxy", ["auto_detect_interface"]=options.SystemMode, ["find_process"]=options.Routing.DetailedLogs || options.Routing.Rules.Any(r=>r.Enabled && r.Kind=="process"), ["default_domain_resolver"]="secure-dns" }
         };
+        if(traffic!=null)config["experimental"]=traffic.Configuration();
+        if(remoteDns) {
+            // A records are local name mappings; actual destination resolution happens
+            // when HTTP/SOCKS receives the domain. No arbitrary DNS query is sent to
+            // the proxy's IP. Explicit direct routes still need the selected resolver.
+            config["dns"]!["servers"]!.AsArray().Add(new JsonObject {["type"]="fakeip",["tag"]="proxy-domain",["inet4_range"]="198.18.0.0/15"});
+            config["dns"]!["rules"]=new JsonArray(
+                new JsonObject {["query_type"]=JsonTools.Array(["A"]),["action"]="route",["server"]="proxy-domain"},
+                new JsonObject {["action"]="predefined",["rcode"]="NOERROR"});
+            config["experimental"]??=new JsonObject();
+            config["experimental"]!["cache_file"]=new JsonObject {["enabled"]=true,["path"]=System.IO.Path.Combine(PrivateStore.Root,"dns-cache.db"),["store_fakeip"]=true};
+        }
+        return config;
     }
 
     public static async Task<List<RemotePin>> ResolveRemotes(Profile profile,CancellationToken cancel)

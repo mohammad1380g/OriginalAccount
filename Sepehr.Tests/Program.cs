@@ -95,6 +95,36 @@ var localSecretLog=new SafeLog(proxy,new(){LocalUsername="probe-user",LocalPassw
 Assert(!localSecretLog.Redact("probe-user probe-password").Contains("probe-"),"Probe credentials both redacted");
 Assert(config["route"]!["auto_detect_interface"]!.GetValue<bool>(),"System TUN retains interface binding to avoid route loops");
 
+var counters=TrafficTotals.Parse("{\"uploadTotal\":4294967296,\"downloadTotal\":8589934592,\"connections\":[]}");
+Assert(counters.Total==12884901888m && TrafficTotals.Format(1000000)=="1.00 MB","Traffic counters support values above 4 GB and decimal units");
+Reject(()=>TrafficTotals.Parse("{\"uploadTotal\":-1,\"downloadTotal\":0}"),"Reject negative traffic totals");
+Reject(()=>TrafficTotals.Parse("{\"uploadTotal\":\"invalid\",\"downloadTotal\":0}"),"Reject malformed traffic total types");
+Reject(()=>TrafficTotals.Parse("{}"),"Missing counters are not reported as zero");
+var privateApi=TrafficApi.Create(2080);var anotherApi=TrafficApi.Create(2080);
+var apiSettings=privateApi.Configuration()["clash_api"]!;
+Assert(apiSettings["external_controller"]!.GetValue<string>().StartsWith("127.0.0.1:") && privateApi.Secret.Length==64 && privateApi.Secret!=anotherApi.Secret && !apiSettings["access_control_allow_private_network"]!.GetValue<bool>() && apiSettings["external_ui"]==null,"Statistics API is loopback-only, authenticated and has no external dashboard");
+Assert(!new SafeLog(proxy,options,privateApi.Secret).Redact(privateApi.Secret).Contains(privateApi.Secret),"Statistics token is redacted");
+var routed=new ConnectOptions{Routing=new(){DefaultAction="direct",Rules=[new(){Kind="process",Target=@"C:\Apps\Browser\browser.exe",Action="proxy"},new(){Kind="domain",Target="blocked.example",Action="block"},new(){Kind="domain",Target="direct.example",Action="direct"}]},HealthPort=30556,HealthPassword=new string('x',32)};
+var routedConfig=Configuration.Build(proxy,routed,pins,[],privateApi);
+var routeRules=routedConfig["route"]!["rules"]!.AsArray();
+Assert(routedConfig["route"]!["find_process"]!.GetValue<bool>() && routedConfig["route"]!["final"]!.GetValue<string>()=="direct" && routedConfig["outbounds"]!.AsArray().Any(n=>n!["tag"]!.GetValue<string>()=="direct"),"Only selected applications can use proxy with explicit direct default");
+Assert(routeRules.Any(n=>n!["process_path"]!=null && n["outbound"]?.GetValue<string>()=="proxy") && routeRules.Any(n=>n!["domain_suffix"]?.ToJsonString().Contains("blocked.example")==true && n["action"]!.GetValue<string>()=="reject"),"Executable and domain rules retain their requested actions");
+Assert(routeRules.First(n=>n!["inbound"]?.ToJsonString().Contains("health")==true && n["action"]!.GetValue<string>()=="route")!["outbound"]!.GetValue<string>()=="proxy","Health check and country detection always use selected proxy despite direct default");
+Assert(routedConfig["inbounds"]![1]!["users"]![0]!["password"]!.GetValue<string>()==routed.HealthPassword,"Health listener requires its own temporary password");
+Reject(()=>new TrafficRule{Kind="process",Target="browser.exe"}.Validate(),"Process rules require full executable paths");
+Reject(()=>new TrafficRule{Kind="domain",Target="https://example.com"}.Validate(),"Domain rules reject full URLs");
+Reject(()=>new DnsSettings{Server="0.0.0.0"}.Validate(),"DNS resolver cannot be a wildcard address");
+var plainDns=new ConnectOptions{Dns=new(){Protocol="udp",Port=53,Server="9.9.9.9",ViaProxy=false}};
+var plainConfig=Configuration.Build(proxy,plainDns,pins,[]);
+Assert(plainConfig["dns"]!["servers"]![0]!["type"]!.GetValue<string>()=="udp" && plainConfig["dns"]!["servers"]![0]!["detour"]==null,"Unencrypted direct DNS requires explicit settings");
+Reject(()=>Configuration.Build(proxy,new(){Dns=new(){Protocol="udp",Port=53,ViaProxy=true}},pins,[]),"UDP DNS through a TCP-only proxy fails validation");
+var savedJson=System.Text.Json.JsonSerializer.Serialize(new SavedState{Options=routed});
+var roundTrip=System.Text.Json.JsonSerializer.Deserialize<SavedState>(savedJson)!;
+Assert(roundTrip.Options.Routing.Rules.Count==3 && roundTrip.Options.HealthPort==0 && roundTrip.Options.HealthPassword.Length==0,"Routing preferences persist but temporary health credentials do not");
+Assert(CountryInfo.Normalize("us")=="US" && CountryInfo.Normalize("XX")=="" && CountryInfo.Normalize("<script>")=="","Country codes are validated before use in asset paths");
+var countryProfile=Importers.Proxy("http://fake:fakepassword@proxy.example:80");countryProfile.CountryCode="US";countryProfile.CountryCheckedAt=DateTimeOffset.Now;
+Assert(ProfileEditor.Apply(countryProfile,countryProfile.Name,[new("new.example",80)],"fake","fakepassword").CountryCode=="","Editing a profile invalidates previous country detection");
+
 var probeOptions=ConnectionProbe.LocalOptions(30555);
 var secondProbeOptions=ConnectionProbe.LocalOptions(30555);
 Assert(!probeOptions.SystemMode && probeOptions.ListenAddress=="127.0.0.1" && probeOptions.ListenPort==30555 && probeOptions.LocalPassword.Length>=12 && probeOptions.LocalPassword!=secondProbeOptions.LocalPassword,"Probe uses temporary authenticated loopback settings");
@@ -105,10 +135,11 @@ foreach(var profile in new[]{proxy,wireguard,openvpn}) {
  Assert(listeners.Count==1 && listeners[0]!["type"]!.GetValue<string>()=="mixed" && !listeners[0]!["set_system_proxy"]!.GetValue<bool>() && listeners[0]!["listen"]!.GetValue<string>()=="127.0.0.1" && listeners[0]!["users"]!.AsArray().Count==1,"Probe config has no TUN or system proxy: "+profile.Kind);
  Assert(!generated["route"]!["auto_detect_interface"]!.GetValue<bool>() && generated["route"]!["final"]!.GetValue<string>()=="proxy" && generated["dns"]!["servers"]![0]!["detour"]!.GetValue<string>()=="proxy","Local probe respects OS/VPN route and keeps DNS through proxy: "+profile.Kind);
 }
-using(var handler=new ProbeHandler(HttpStatusCode.OK,"fl=test\nip=198.51.100.55\n"))
+using(var handler=new ProbeHandler(HttpStatusCode.OK,"fl=test\nip=198.51.100.55\ncolo=AMS\nloc=US\n"))
 using(var client=new HttpClient(handler)) {
  var measured=await ConnectionProbe.MeasureAsync(client,CancellationToken.None);
  Assert(measured.ExitAddress=="198.51.100.55" && measured.ElapsedMilliseconds>=0 && handler.LastUri==ConnectionProbe.Target,"Probe measures HTTPS response and parses exit IP");
+ Assert(measured.CountryCode=="US","Country comes from exit geolocation, not edge data-center code");
 }
 using(var handler=new ProbeHandler(HttpStatusCode.OK,"ip=invalid\n"))
 using(var client=new HttpClient(handler)) {
@@ -129,7 +160,7 @@ using(var cancelled=new CancellationTokenSource(TimeSpan.FromMilliseconds(50))) 
 
 async Task Check(Profile p,ConnectOptions o,string label) {
  var ps=p.Remotes().Select(r=>new RemotePin(r.Host,IPAddress.TryParse(r.Host,out _)?r.Host:"192.0.2.1",r.Port,r.Network)).ToList();
- var path=Path.Combine(work,label+".json");await File.WriteAllTextAsync(path,Configuration.Build(p,o,ps,["198.51.100.40"]).ToJsonString(JsonTools.Options));
+ var path=Path.Combine(work,label+".json");await File.WriteAllTextAsync(path,Configuration.Build(p,o,ps,["198.51.100.40"],privateApi).ToJsonString(JsonTools.Options));
  var start=new ProcessStartInfo(core){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};
  start.ArgumentList.Add("check");start.ArgumentList.Add("-c");start.ArgumentList.Add(path);
  using var process=Process.Start(start)!;var err=process.StandardError.ReadToEndAsync();await process.WaitForExitAsync();
@@ -139,6 +170,7 @@ await Check(proxy,options,"http-system");await Check(proxy,new(){SystemMode=fals
 await Check(Importers.Proxy("https://fake:fakepassword@proxy.example:443"),options,"https-system");
 await Check(Importers.Proxy("socks5://fake:fakepassword@proxy.example:1080"),options,"socks-system");
 await Check(wireguard,options,"wireguard-system");await Check(openvpn,options,"openvpn-system");await Check(proxy,lanOptions,"lan-system");
+await Check(proxy,routed,"selected-apps-system");await Check(proxy,plainDns,"direct-udp-dns");
 
 // Real local-only integration: the stock engine forwards through a mock authenticated HTTP CONNECT proxy.
 // No system proxy, TUN, firewall or external service is used.
@@ -156,7 +188,8 @@ var serve=Task.Run(async()=>{
  await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nSEPEHR!"),timeout.Token);
 });
 var localProfile=Importers.Proxy($"http://mock:fakepass@127.0.0.1:{mockPort}");
-var localConfig=Configuration.Build(localProfile,new(){SystemMode=false,ListenPort=localPort},[new("127.0.0.1","127.0.0.1",mockPort,"TCP")],[]);
+var statsApi=TrafficApi.Create(localPort);
+var localConfig=Configuration.Build(localProfile,new(){SystemMode=false,ListenPort=localPort,Routing=new(){DefaultAction="block",Rules=[new(){Kind="process",Target=Environment.ProcessPath!,Action="proxy"}]}},[new("127.0.0.1","127.0.0.1",mockPort,"TCP")],[],statsApi);
 var localPath=Path.Combine(work,"integration.json");await File.WriteAllTextAsync(localPath,localConfig.ToJsonString());
 var runInfo=new ProcessStartInfo(core){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};
 foreach(var arg in new[]{"run","-c",localPath})runInfo.ArgumentList.Add(arg);
@@ -164,12 +197,32 @@ using(var process=Process.Start(runInfo)!) {
  var errors=process.StandardError.ReadToEndAsync();var stdout=process.StandardOutput.ReadToEndAsync();
  try {
   for(int n=0;n<40;n++){try{using var probe=new TcpClient();await probe.ConnectAsync(IPAddress.Loopback,localPort,timeout.Token);break;}catch(SocketException){await Task.Delay(100,timeout.Token);}}
+  using var meter=new TrafficMeter(statsApi);
+  using(var unauthenticated=new HttpClient(new HttpClientHandler{UseProxy=false})) {
+   var response=await unauthenticated.GetAsync("http://127.0.0.1:"+statsApi.Port+"/connections",timeout.Token);
+   Assert(response.StatusCode==HttpStatusCode.Unauthorized,"Real core statistics reject an unauthenticated request");
+  }
+  var before=await meter.RefreshAsync(timeout.Token);
+  Assert(before.Totals==new TrafficTotals(0,0),"API polling itself is not counted as tunnel traffic");
   using var client=new HttpClient(new HttpClientHandler{UseProxy=true,Proxy=new WebProxy($"http://127.0.0.1:{localPort}")}){Timeout=TimeSpan.FromSeconds(10)};
   var body=await client.GetStringAsync("http://192.0.2.55/health",timeout.Token);
-  Assert(body=="SEPEHR!","End-to-end local proxy response through official core");
+  Assert(body=="SEPEHR!","End-to-end proxy response for a selected executable with unmatched traffic blocked");
   await serve;
+  var after=await meter.RefreshAsync(timeout.Token);var again=await meter.RefreshAsync(timeout.Token);
+  Assert(after.Totals!.Upload>0 && after.Totals.Download>=7,"Real core counts uploaded and downloaded traffic after connection closes");
+  Assert(again.Totals==after.Totals,"Repeated cumulative samples do not double-count traffic");
+  process.Kill(true);await process.WaitForExitAsync();meter.Start();
+  for(int i=0;i<20 && meter.Current.Available;i++)await Task.Delay(100,timeout.Token);
+  Assert(!meter.Current.Available && meter.Current.Totals==after.Totals,"Unavailable stats preserve last valid totals rather than showing zero");
  } finally {if(!process.HasExited)process.Kill(true);await process.WaitForExitAsync();mock.Stop();}
 }
+await Check(proxy,new(){Dns=new(){UseProxyResolver=true}},"provider-dns-system");
+await Check(Importers.Proxy("socks5://fake:fakepassword@proxy.example:1080"),new(){Dns=new(){UseProxyResolver=true}},"provider-dns-socks");
+await Check(proxy,new(){Dns=new(){Protocol="tcp",Port=53}},"tcp-dns-proxied");
+Reject(()=>Configuration.Build(wireguard,new(){Dns=new(){UseProxyResolver=true}},wireguard.Remotes().Select(r=>new RemotePin(r.Host,"192.0.2.1",r.Port,r.Network)).ToArray(),[]),"WireGuard cannot silently claim HTTP-style provider DNS");
+var providerSplit=Configuration.Build(proxy,new(){Dns=new(){UseProxyResolver=true},Routing=new(){DefaultAction="direct"}},pins,[]);
+Assert(providerSplit["route"]!["rules"]!.AsArray().Any(r=>r!["action"]?.GetValue<string>()=="resolve" && r["server"]?.GetValue<string>()=="secure-dns"),"Explicit direct routes retain their explicitly selected resolver under provider DNS mode");
+await DnsTests.Run(Assert,core,work);
 Console.WriteLine($"ALL {passed} CHECKS PASSED");
 
 sealed class ProbeHandler(HttpStatusCode status,string body,bool waitForCancellation=false) : HttpMessageHandler

@@ -12,6 +12,8 @@ dist/
 *.pdb
 *.log
 *.dat
+*.db
+dns-test-*.json
 *.conf
 *.ovpn
 *.key

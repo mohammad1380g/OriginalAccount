@@ -1,13 +1,13 @@
 using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 namespace Sepehr.Core;
-public sealed record LogEntry(DateTime Time,string Level,string Domain,string Message);
+public sealed record LogEntry(DateTime Time,string Level,string Domain,string Message,string Route="");
 public sealed class SafeLog
 {
     private readonly string[] secrets;
     private readonly Dictionary<string,string> contexts=[];
     private readonly Queue<string> order=[];
-    public SafeLog(Profile profile,ConnectOptions options)
+    public SafeLog(Profile profile,ConnectOptions options,params string[] additionalSecrets)
     {
         var result=new List<string>();
         void Walk(JsonNode? n,string key="") {
@@ -19,6 +19,7 @@ public sealed class SafeLog
         }
         Walk(profile.Outbound); if(options.LocalPassword.Length>0)result.Add(options.LocalPassword);
         if(options.LocalUsername.Length>0)result.Add(options.LocalUsername);
+        result.AddRange(additionalSecrets.Where(s=>s.Length>0));
         secrets=result.Distinct().OrderByDescending(s=>s.Length).ToArray();
     }
     public string Redact(string value)
@@ -39,7 +40,8 @@ public sealed class SafeLog
             if(domain.Length>0) {if(!contexts.ContainsKey(id))order.Enqueue(id);contexts[id]=domain;while(order.Count>4096)contexts.Remove(order.Dequeue());}
             else if(contexts.TryGetValue(id,out var d))domain=d;
         }
-        return new(DateTime.Now,level,domain,line.Length>4000?line[..4000]:line);
+        var route=line.Contains("[direct]",StringComparison.OrdinalIgnoreCase)?"مستقیم":line.Contains("[proxy]",StringComparison.OrdinalIgnoreCase)?"VPN / پروکسی":"";
+        return new(DateTime.Now,level,domain,line.Length>4000?line[..4000]:line,route);
     }
     public static string Csv(string s) {
         if(s.Length>0 && "=+-@\t\r".Contains(s[0]))s="'"+s;

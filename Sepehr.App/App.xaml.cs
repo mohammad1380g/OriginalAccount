@@ -12,8 +12,9 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        bool created;
-        try{mutex=new Mutex(true,@"Global\SepehrConnect-Application",out created);}
+        bool previewMode=e.Args.Contains("--preview");
+        bool created=true;
+        try{if(!previewMode)mutex=new Mutex(true,@"Global\SepehrConnect-Application",out created);}
         catch(UnauthorizedAccessException){MessageBox.Show("نسخه دیگری از فیلترشکن آقا ممد در یک نشست ویندوز باز است.","فیلترشکن آقا ممد");Shutdown();return;}
         if(!created){MessageBox.Show("یک نسخه از فیلترشکن آقا ممد باز است.","فیلترشکن آقا ممد");Shutdown();return;}
         if(SystemParameters.HighContrast) {
@@ -22,7 +23,7 @@ public partial class App : Application
             Resources["Accent"]=SystemColors.HighlightBrush;Resources["Line"]=SystemColors.WindowTextBrush;
         }
         DispatcherUnhandledException+=(_,args)=> {MessageBox.Show("عملیات کامل نشد. گزارش خطا را بررسی کن؛ حفاظت شبکه خودکار آزاد نمی‌شود.","فیلترشکن آقا ممد");args.Handled=true;};
-        var window=new MainWindow(e.Args.Contains("--preview"));MainWindow=window;window.Show();
+        var window=new MainWindow(previewMode);if(previewMode)window.Title+=" • نمایش آزمایشی";MainWindow=window;window.Show();
     }
     protected override void OnExit(ExitEventArgs e){mutex?.Dispose();base.OnExit(e);}
 }

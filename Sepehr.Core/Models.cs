@@ -4,6 +4,9 @@ using System.Text.Json.Nodes;
 namespace Sepehr.Core;
 public sealed class Profile
 {
+    public string CountryCode {get;set;}="";
+    public DateTimeOffset? CountryCheckedAt {get;set;}
+    public string CountryLabel=>CountryCode.Length>0?CountryInfo.Name(CountryCode):CountryCheckedAt==null?"کشور بررسی نشده":"کشور نامشخص";
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public string Kind { get; set; } = "";
@@ -27,6 +30,10 @@ public sealed class Profile
 }
 public sealed class ConnectOptions
 {
+    [System.Text.Json.Serialization.JsonIgnore] public int HealthPort {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public string HealthPassword {get;set;}="";
+    public DnsSettings Dns {get;set;}=new();
+    public RoutingSettings Routing {get;set;}=new();
     public bool SystemMode { get; set; } = true;
     public string ListenAddress { get; set; } = "127.0.0.1";
     public int ListenPort { get; set; } = 2080;
@@ -37,6 +44,7 @@ public sealed class ConnectOptions
     public bool ConsoleAvailable { get; set; }
     public void Validate()
     {
+        Dns.Validate();Routing.Validate();
         if (!IPAddress.TryParse(ListenAddress, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || ip.Equals(IPAddress.Any))
             throw new InvalidOperationException("آدرس پروکسی محلی باید IPv4 مشخص باشد؛ 0.0.0.0 مجاز نیست.");
         if (ListenPort is < 1024 or > 65535) throw new InvalidOperationException("پورت محلی باید بین ۱۰۲۴ و ۶۵۵۳۵ باشد.");
@@ -58,6 +66,7 @@ public sealed class ConnectOptions
 }
 public sealed class GuardPlan
 {
+    public bool AllowCoreDirect {get;set;}
     public string CorePath { get; set; } = "";
     public string AppPath { get; set; } = "";
     public List<RemotePin> Remotes { get; set; } = [];

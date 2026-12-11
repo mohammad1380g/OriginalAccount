@@ -21,6 +21,7 @@ public static class ProfileEditor
         var checkedRemotes=remotes.Select(r=>new EditedRemote(ValidateHost(r.Host), r.Port is >=1 and <=65535 ? r.Port : throw new FormatException("پورت سرور باید بین ۱ و ۶۵۵۳۵ باشد."))).ToArray();
         var edited=JsonSerializer.Deserialize<Profile>(JsonSerializer.Serialize(original))!;
         edited.Name=name;
+        edited.CountryCode="";edited.CountryCheckedAt=null;
         if(HasCredentials(original)) {
             if(username.Length>2048 || password.Length>4096 || username.Any(char.IsControl) || password.Any(char.IsControl))throw new FormatException("نام کاربری یا رمز شامل کاراکتر غیرمجاز است یا بیش از حد طولانی است.");
             if(username.Length==0 && password.Length>0)throw new FormatException("برای این رمز، نام کاربری را هم وارد کن.");

@@ -1,0 +1,33 @@
+<Window Style="{StaticResource {x:Type Window}}" x:Class="Sepehr.App.NetworkSettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="مسیردهی و DNS" Width="860" Height="760" MinWidth="720" MinHeight="550" WindowStartupLocation="CenterOwner" FlowDirection="RightToLeft" ShowInTaskbar="False">
+ <Grid Margin="24"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,16"><TextBlock Text="مسیردهی و DNS" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="قوانین پس از ذخیره و اتصال مجدد اعمال می‌شوند." Style="{StaticResource Hint}"/></StackPanel>
+  <TabControl Grid.Row="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" Padding="18">
+   <TabItem Header="برنامه‌ها و دامنه‌ها"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+    <TextBlock Text="مسیر پیش‌فرض" FontWeight="SemiBold"/>
+    <ComboBox x:Name="DefaultRoute" SelectedValuePath="Tag"><ComboBoxItem Tag="proxy" Content="همه از VPN / پروکسی؛ به‌جز استثناها"/><ComboBoxItem Tag="direct" Content="فقط انتخابی‌ها از VPN؛ بقیه مستقیم"/><ComboBoxItem Tag="block" Content="فقط انتخابی‌ها مجاز؛ بقیه مسدود"/></ComboBox>
+    <TextBlock Text="قوانین از بالا به پایین بررسی می‌شوند؛ اولین قانون منطبق اجرا می‌شود. در حالت فقط انتخابی‌ها، برنامه موردنظر را با مسیر «VPN / پروکسی» اضافه کن." Style="{StaticResource Hint}"/>
+    <WrapPanel Margin="0,14,0,10"><Button Click="AddRule"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource IconAdd}"/><TextBlock Text="افزودن قانون"/></StackPanel></Button><Button Content="ویرایش" Click="EditRule"/><Button Content="حذف" Click="DeleteRule"/><Button Content="بالاتر ↑" Click="MoveUp"/><Button Content="پایین‌تر ↓" Click="MoveDown"/></WrapPanel>
+    <DataGrid x:Name="RulesGrid" Height="260" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" RowHeight="34" BorderBrush="{DynamicResource Line}" Background="White" MouseDoubleClick="EditRule"><DataGrid.Columns><DataGridCheckBoxColumn Header="فعال" Binding="{Binding Enabled}" Width="55"/><DataGridTextColumn Header="نوع" Binding="{Binding KindLabel}" Width="70"/><DataGridTextColumn Header="برنامه / دامنه" Binding="{Binding Target}" Width="*"/><DataGridTextColumn Header="مسیر" Binding="{Binding ActionLabel}" Width="150"/></DataGrid.Columns></DataGrid>
+    <TextBlock Text="انتخاب برنامه‌ها در حالت «کل سیستم» ترافیکشان را می‌گیرد؛ در حالت لوکال باید خود برنامه را روی پروکسی محلی تنظیم کنی. سرویس‌ها و فرایندهای فرزند با مسیر فایل اجرایی خودشان شناسایی می‌شوند." Style="{StaticResource Hint}" Margin="0,12,0,0"/>
+    <TextBlock Text="مستقیم یعنی خروج با IP اصلی. در صورت وجود قانون مستقیم، هسته اجازه خروج مستقیم IPv4 می‌گیرد؛ سایر برنامه‌ها همچنان تابع قوانین هستند. IPv6 خروجی و استثنای مدیریت RDP مستقل از این جدول‌اند." Foreground="#9B5B12" Margin="0,10,0,0"/>
+    <CheckBox x:Name="DetailedLogs" Content="گزارش جزئیات DNS و تصمیم‌های مسیریابی"/>
+   </StackPanel></ScrollViewer></TabItem>
+   <TabItem Header="تنظیمات DNS"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+    <Button Content="DNSهای کشور آمریکا و تست همه" Click="OpenCatalog" Style="{StaticResource Primary}" HorizontalAlignment="Right" Margin="0,0,0,14"/>
+    <CheckBox x:Name="ProxyDns" Content="DNS را خود پروکسی انتخاب کند (HTTP / HTTPS / SOCKS5)"/>
+    <TextBlock Text="با پروکسی HTTP معمولی، نام دامنه در درخواست اتصالِ رمزگذاری‌نشده برای پروکسی ارسال می‌شود." Style="{StaticResource Hint}"/>
+    <TextBlock Text="در این حالت، نام دامنه مقصد به پروکسی سپرده می‌شود. نام DNS داخلی ارائه‌دهنده در پروتکل اعلام نمی‌شود: نامشخص. برای مسیرهای مستقیم، DNS زیر استفاده می‌شود. پرسش‌های غیر A، مثل MX و TXT، در این حالت پاسخ خالی می‌گیرند؛ برای کاربردهای غیر وب DNS مشخص انتخاب کن." Style="{StaticResource Hint}" Margin="0,0,0,14"/>
+    <TextBlock Text="DNS مشخص / DNS مسیر مستقیم" FontWeight="SemiBold"/>
+    <ComboBox x:Name="DnsPreset" SelectionChanged="PresetChanged"><ComboBoxItem Content="Cloudflare"/><ComboBoxItem Content="Google"/><ComboBoxItem Content="Quad9"/><ComboBoxItem Content="دلخواه"/></ComboBox>
+    <TextBlock Text="نوع DNS"/><ComboBox x:Name="DnsProtocol" SelectionChanged="ProtocolChanged"><ComboBoxItem Content="HTTPS / DoH — رمزگذاری‌شده"/><ComboBoxItem Content="UDP — بدون رمزگذاری"/><ComboBoxItem Content="TCP — بدون رمزگذاری"/></ComboBox>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="IPv4 سرور DNS"/><TextBox x:Name="DnsAddress" FlowDirection="LeftToRight"/></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="پورت"/><TextBox x:Name="DnsPort" FlowDirection="LeftToRight"/></StackPanel></Grid>
+    <StackPanel x:Name="DohFields"><TextBlock Text="نام گواهی HTTPS"/><TextBox x:Name="DnsServerName" FlowDirection="LeftToRight"/><TextBlock Text="مسیر DoH"/><TextBox x:Name="DnsPath" FlowDirection="LeftToRight"/></StackPanel>
+    <CheckBox x:Name="DnsViaProxy" Content="درخواست‌های DNS از VPN / پروکسی عبور کنند"/>
+    <TextBlock Text="با برداشتن این گزینه، DNS مستقیم به سرور انتخاب‌شده می‌رود. UDP و TCP معمولی رمزگذاری DNS ندارند. پروکسی HTTP می‌تواند HTTPS یا TCP را عبور دهد؛ سرویس‌دهنده ممکن است اتصال TCP به پورت 53 را نپذیرد." Foreground="#9B5B12"/>
+    <TextBlock Text="پیش‌فرض: Cloudflare، HTTPS، از داخل اتصال. درخواست‌های پورت 53 به تنظیمات این صفحه هدایت می‌شوند؛ DNS مستقیم جایگزینِ خودکار وجود ندارد. DNS اولیه یافتن آدرس خود سرور اتصال، جدا و از DoH مستقیم انجام می‌شود." Style="{StaticResource Hint}" Margin="0,14,0,0"/>
+    <Button Content="بازگشت به DNS پیش‌فرض" Click="ResetDns" HorizontalAlignment="Left" Margin="0,16,0,0"/>
+   </StackPanel></ScrollViewer></TabItem>
+  </TabControl>
+  <StackPanel Grid.Row="2" Margin="0,14,0,0"><TextBlock x:Name="ErrorText" Foreground="#B33D31" Margin="0,0,0,8"/><WrapPanel><Button x:Name="SaveButton" Content="ذخیره تنظیمات" Style="{StaticResource Primary}" Click="SaveClick"/><Button Content="بستن" IsCancel="True"/></WrapPanel></StackPanel>
+ </Grid>
+</Window>

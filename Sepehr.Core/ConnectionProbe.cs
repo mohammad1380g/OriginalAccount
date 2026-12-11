@@ -3,7 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 namespace Sepehr.Core;
 
-public sealed record ProbeResult(long ElapsedMilliseconds, string ExitAddress);
+public sealed record ProbeResult(long ElapsedMilliseconds, string ExitAddress,string CountryCode="");
 
 public static class ConnectionProbe
 {
@@ -24,6 +24,7 @@ public static class ConnectionProbe
         var address=body.Split('\n').FirstOrDefault(line=>line.StartsWith("ip=",StringComparison.Ordinal))?[3..].Trim();
         if(!IPAddress.TryParse(address,out var parsed) || IPAddress.IsLoopback(parsed) || parsed.Equals(IPAddress.Any) || parsed.Equals(IPAddress.IPv6Any))
             throw new InvalidOperationException("پاسخ آزمون اتصال معتبر نیست؛ IP خروجی دریافت نشد.");
-        return new(timer.ElapsedMilliseconds,parsed.ToString());
+        var country=body.Split('\n').FirstOrDefault(line=>line.StartsWith("loc=",StringComparison.Ordinal))?[4..].Trim();
+        return new(timer.ElapsedMilliseconds,parsed.ToString(),CountryInfo.Normalize(country));
     }
 }

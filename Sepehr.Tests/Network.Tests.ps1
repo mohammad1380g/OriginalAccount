@@ -61,6 +61,27 @@ Assert (@($state.Rules|Where-Object Group -eq 'SepehrConnect').Count -eq 0 -and 
 Assert (-not(Test-Path (Join-Path $work 'SepehrConnect\network-state.json'))) 'Completed recovery clears journal'
 Run 'Restore' | Out-Null
 Assert $true 'Recovery is idempotent'
+# Explicit direct routing adds only core-scoped IPv4 allowances and can be removed on reconnect.
+$baselinePlan=Get-Content -LiteralPath $plan -Raw
+$directPlan=$baselinePlan | ConvertFrom-Json
+$directPlan | Add-Member -NotePropertyName AllowCoreDirect -NotePropertyValue $true
+$directPlan.Remotes+= [pscustomobject]@{Host='resolver.example';Address='192.0.2.53';Port=53;Network='UDP'}
+$directPlan | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $plan -Encoding UTF8
+Run 'Arm' | Out-Null
+$state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
+$directRules=@($state.Rules|Where-Object Name -like '*Explicit-Direct-*')
+Assert ($directRules.Count -eq 2 -and @($directRules|Where-Object {$_.Program -ne $core -or $_.RemoteAddress -ne '0.0.0.0/0' -or $_.Protocol -notin @('TCP','UDP')}).Count -eq 0) 'Direct routing opt-in is limited to the core executable and IPv4'
+Assert (@($state.Rules|Where-Object {$_.RemoteAddress -eq '192.0.2.53' -and $_.RemotePort -eq 53 -and $_.Protocol -eq 'UDP' -and $_.Program -eq $core}).Count -eq 1) 'Direct DNS exception is scoped to the chosen resolver port and core'
+Assert (@($state.Routes|Where-Object DestinationPrefix -eq '198.51.100.40/32').Count -eq 1) 'Split routing preserves the RDP management route'
+if($ValidateWindowsRules) {
+ & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Firewall.Compatibility.Tests.ps1') -Fixture $fixture
+ if($LASTEXITCODE -ne 0){throw 'Native split-routing rule validation failed'}
+}
+Set-Content -LiteralPath $plan -Value $baselinePlan -Encoding UTF8
+Run 'Arm' | Out-Null
+$state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
+Assert (@($state.Rules|Where-Object Name -like '*Explicit-Direct-*').Count -eq 0 -and @($state.Rules|Where-Object RemoteAddress -eq '192.0.2.53').Count -eq 0) 'Removing opt-in rules revokes direct routing and custom DNS allowances'
+Run 'Restore' | Out-Null
 # Simulate policy drift: Verify must fail, never silently change user policy.
 Run 'Arm' | Out-Null
 $state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json

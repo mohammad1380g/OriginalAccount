@@ -139,6 +139,13 @@ $newPrefix='Sepehr-'+$id+'-'
 # All local listeners used by this application bind to IPv4 loopback.
 New-Allow ($newPrefix+'Loopback') Outbound @{RemoteAddress='127.0.0.0/8'}
 New-Allow ($newPrefix+'Bootstrap') Outbound @{Program=$plan.AppPath;Protocol='TCP';RemoteAddress='1.1.1.1';RemotePort=443}
+if($plan.AllowCoreDirect -eq $true) {
+    # Explicit split-routing opt-in. Only the verified core can send direct IPv4;
+    # application traffic still enters TUN and follows the ordered core rules.
+    foreach($transport in @('TCP','UDP')) {
+        New-Allow ($newPrefix+'Explicit-Direct-'+$transport) Outbound @{Program=$plan.CorePath;Protocol=$transport;RemoteAddress='0.0.0.0/0'}
+    }
+}
 foreach($remote in $plan.Remotes) {
     [void][ipaddress]$remote.Address
     if($remote.Network -notin @('TCP','UDP') -or $remote.Port -lt 1 -or $remote.Port -gt 65535){throw 'Invalid remote transport.'}
