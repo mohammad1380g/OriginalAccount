@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>AghaMamadVPN</AssemblyName>
+    <Product>OriginalAccount - فیلترشکن آقا ممد</Product><Title>فیلترشکن آقا ممد</Title><Company>OriginalAccount</Company>
+    <ApplicationManifest Condition="'$(PreviewBuild)' != 'true'">app.manifest</ApplicationManifest>
+    <ApplicationManifest Condition="'$(PreviewBuild)' == 'true'">preview.manifest</ApplicationManifest><Version>0.1.1</Version>
+    <PublishSingleFile>true</PublishSingleFile><SelfContained>true</SelfContained><RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract><EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Sepehr.Core/Sepehr.Core.csproj"/><Content Include="Network.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always"/><Content Include="Recover-Network.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always"/><Content Include="Recover-Network.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always"/></ItemGroup>
+</Project>

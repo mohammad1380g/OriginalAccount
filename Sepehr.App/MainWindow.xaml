@@ -1,0 +1,174 @@
+<Window x:Class="Sepehr.App.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="فیلترشکن آقا ممد | OriginalAccount" Width="1160" Height="880" MinWidth="900" MinHeight="660" Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterScreen" FlowDirection="RightToLeft" Closing="WindowClosing">
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Background="#173B55" Padding="24,28">
+   <DockPanel LastChildFill="True">
+    <StackPanel DockPanel.Dock="Top">
+     <TextBlock Text="فیلترشکن" FontSize="20" Foreground="White"/>
+     <TextBlock Text="آقا ممد" FontSize="34" FontWeight="SemiBold" Foreground="White" LineHeight="46"/>
+     <TextBlock Text="OriginalAccount" FontSize="14" Foreground="#C3DCEB" FlowDirection="LeftToRight" TextAlignment="Right" Margin="0,6,0,30"/>
+     <Button Content="اتصال‌ها" Click="ShowConnect" Margin="0,0,0,10" HorizontalContentAlignment="Right"/>
+     <Button Content="گزارش خطاها" Click="ShowLogs" Margin="0,0,0,10"/>
+     <Button Content="آدرس محلی و RDP" Click="ShowSettings" Margin="0,0,0,10"/>
+     <Button Content="راهنمای استفاده" Click="ShowHelp" Margin="0,0,0,10"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
+     <Border BorderBrush="#4C7188" BorderThickness="0,1,0,0" Padding="0,18,0,0">
+      <StackPanel>
+       <TextBlock Text="هسته رسمی sing-box" Foreground="#E8F4FB" FontSize="12"/>
+       <TextBlock Text="1.14.9" Foreground="#AFC9DB" FlowDirection="LeftToRight" TextAlignment="Right"/>
+       <TextBlock Text="Windows Server 2022 • x64" Foreground="#AFC9DB" FontSize="11" Margin="0,8,0,0"/>
+       <TextBlock x:Name="AdminBadge" Foreground="#CBE8F2" FontSize="11" Margin="0,12,0,0"/>
+      </StackPanel>
+     </Border>
+    </StackPanel>
+    <Grid/>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Column="1" Margin="30,25">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <Grid Margin="0,0,0,20">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <TextBlock x:Name="PageTitle" Text="اتصال‌ها" FontSize="26" FontWeight="SemiBold" LineHeight="38"/>
+    <Border Grid.Column="1" Background="#DFEBF1" Padding="12,4" CornerRadius="5"><TextBlock x:Name="ReleaseBadge" Text="نسخه آزمایشی" Foreground="#355C73" FontSize="12"/></Border>
+   </Grid>
+   <Border Grid.Row="1" Background="#E0EEF3" BorderBrush="#AECBD7" BorderThickness="1" CornerRadius="10" Padding="20,17" Margin="0,0,0,20">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <StackPanel>
+      <TextBlock x:Name="StatusText" Text="قطع • آماده افزودن اتصال" FontSize="19" FontWeight="SemiBold" LineHeight="30"/>
+      <TextBlock x:Name="ProtectionText" Text="حفاظت شبکه هنوز فعال نشده است." Style="{StaticResource Hint}" Margin="0,5,0,0"/>
+     </StackPanel>
+     <Border Grid.Column="1" Width="46" Height="46" CornerRadius="23" Background="#C0DBE5" Margin="14,0,0,0">
+      <Path Data="M 12,3 L 22,7 L 22,15 C 22,23 17,28 12,31 C 7,28 2,23 2,15 L 2,7 Z M 7,16 L 11,20 L 18,12" Stroke="#12627E" StrokeThickness="2" Width="24" Height="30" Stretch="Uniform"/>
+     </Border>
+    </Grid>
+   </Border>
+   <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid>
+     <StackPanel x:Name="ConnectPage">
+      <Border Style="{StaticResource Panel}" Margin="0,0,0,18">
+       <StackPanel>
+        <TextBlock Text="اتصال جدید" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="لینک HTTP، HTTPS یا SOCKS5 را بچسبان؛ یا فایل VPN وارد کن." Style="{StaticResource Hint}" Margin="0,6,0,10"/>
+        <TextBlock Text="لینک اتصال" FontSize="12"/>
+        <PasswordBox x:Name="LinkInput" FlowDirection="LeftToRight" AutomationProperties.Name="لینک پروکسی، ورودی مخفی"/>
+        <WrapPanel>
+         <Button Content="افزودن لینک" Click="AddLink" Style="{StaticResource Primary}"/>
+         <Button Content="افزودن از کلیپ‌بورد" Click="PasteLink"/>
+         <Button Content="فایل WireGuard / OpenVPN" Click="ImportFile"/>
+        </WrapPanel>
+        <TextBlock x:Name="ImportMessage" Style="{StaticResource Hint}" Margin="0,12,0,0" Text="اطلاعات ورود با رمزگذاری حساب ویندوز ذخیره می‌شود."/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Panel}">
+       <StackPanel>
+        <TextBlock Text="انتخاب مسیر اتصال" FontSize="18" FontWeight="SemiBold"/>
+        <ComboBox x:Name="ProfileList" SelectionChanged="ProfileChanged" FlowDirection="LeftToRight" AutomationProperties.Name="اتصال ذخیره‌شده"/>
+        <TextBlock x:Name="ProfileNotes" Style="{StaticResource Hint}" Margin="0,0,0,12" Text="هنوز اتصالی اضافه نکرده‌ای."/>
+        <StackPanel x:Name="AuthPanel" Visibility="Collapsed">
+         <TextBlock Text="نام کاربری OpenVPN"/>
+         <TextBox x:Name="VpnUsername" FlowDirection="LeftToRight" AutomationProperties.Name="نام کاربری OpenVPN"/>
+         <TextBlock Text="رمز OpenVPN"/>
+         <PasswordBox x:Name="VpnPassword" FlowDirection="LeftToRight" AutomationProperties.Name="رمز OpenVPN"/>
+        </StackPanel>
+        <Border Background="#F0F5F8" Padding="16,8" CornerRadius="7">
+         <StackPanel>
+          <RadioButton x:Name="SystemMode" GroupName="Mode" IsChecked="True" Checked="ModeChanged" Content="کل سیستم؛ تونل با حفاظت فایروال"/>
+          <RadioButton x:Name="LocalMode" GroupName="Mode" Checked="ModeChanged" Content="فقط پروکسی محلی؛ برای برنامه‌های انتخابی"/>
+          <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" Text="DNS داخل تونل است؛ IPv6 خروجی مسدود می‌شود. اتصال RDP استثنای مدیریت خواهد بود."/>
+         </StackPanel>
+        </Border>
+        <CheckBox x:Name="ConsoleCheck" Content="به کنسول پنل شرکت سرور دسترسی دارم."/>
+        <WrapPanel Margin="0,8,0,0">
+         <Button x:Name="ConnectButton" Content="اتصال" Style="{StaticResource Primary}" MinWidth="125" Click="ConnectClick"/>
+         <Button x:Name="StopButton" Content="توقف اتصال" IsEnabled="False" Click="StopClick"/>
+         <Button x:Name="RemoveButton" Content="حذف پروفایل" Click="RemoveProfile"/>
+        </WrapPanel>
+        <TextBlock x:Name="ActionMessage" Foreground="#9C3E27" Margin="0,12,0,0" TextWrapping="Wrap"/>
+       </StackPanel>
+      </Border>
+      <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,20,0,0" Padding="0,15,0,4">
+       <StackPanel>
+        <TextBlock Text="توقف اتصال، حفاظت فایروال را خاموش نمی‌کند." Style="{StaticResource Hint}"/>
+        <Button Content="بازگردانی اینترنت مستقیم" HorizontalAlignment="Right" Margin="0,10,0,0" Click="RestoreClick"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Panel}" Margin="0,0,0,18">
+       <StackPanel>
+        <TextBlock Text="پورت پروکسی محلی" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="در هر دو حالت اتصال، HTTP و SOCKS5 روی این پورت در دسترس‌اند." Style="{StaticResource Hint}" Margin="0,6,0,16"/>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
+         <StackPanel><TextBlock Text="آدرس گوش‌دادن"/><TextBox x:Name="ListenAddress" Text="127.0.0.1" FlowDirection="LeftToRight" AutomationProperties.Name="آدرس پروکسی محلی"/></StackPanel>
+         <StackPanel Grid.Column="2"><TextBlock Text="پورت"/><TextBox x:Name="ListenPort" Text="2080" FlowDirection="LeftToRight" AutomationProperties.Name="پورت پروکسی محلی"/></StackPanel>
+        </Grid>
+        <TextBlock Text="برای استفاده روی همین سرور، 127.0.0.1 را نگه دار. برای دستگاه دیگر، IP خصوصی کارت شبکه سرور را وارد کن." Style="{StaticResource Hint}"/>
+        <Expander Header="دسترسی شبکه داخلی با رمز" Margin="0,18,0,0">
+         <StackPanel Margin="0,12,0,0">
+          <TextBlock Text="نام کاربری محلی"/><TextBox x:Name="LocalUser" FlowDirection="LeftToRight"/>
+          <TextBlock Text="رمز محلی، حداقل ۱۲ کاراکتر"/><PasswordBox x:Name="LocalPassword" FlowDirection="LeftToRight"/>
+          <TextBlock Text="IP مجاز کلاینت‌ها، جداشده با کاما"/><TextBox x:Name="LanClients" FlowDirection="LeftToRight"/>
+          <TextBlock Text="دسترسی LAN فقط روی شبکه قابل‌اعتماد: پروکسی محلی TLS ندارد. استفاده از 0.0.0.0 مجاز نیست. برای این حالت پورت 2081 رزرو است." Style="{StaticResource Hint}"/>
+         </StackPanel>
+        </Expander>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Panel}">
+       <StackPanel>
+        <TextBlock Text="مسیر مدیریت RDP" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="IP طرف مقابل اتصال فعال به‌صورت خودکار تشخیص داده می‌شود. برای ورود بعدی از IP دیگر، آن را هم اینجا اضافه کن." Style="{StaticResource Hint}" Margin="0,8,0,12"/>
+        <TextBlock Text="IPهای مدیریت اضافی، جداشده با کاما"/><TextBox x:Name="ManagementPeers" FlowDirection="LeftToRight"/>
+        <Button Content="بررسی وضعیت شبکه" Click="InspectClick" HorizontalAlignment="Right"/>
+        <TextBox x:Name="NetworkInfo" IsReadOnly="True" TextWrapping="Wrap" MinHeight="110" FlowDirection="LeftToRight" FontFamily="Consolas" FontSize="12" Margin="0,12,0,0"/>
+        <TextBlock Text="روی سرور دارای Active Directory، DNS داخلی، VPN دیگر یا قوانین سازمانی، قبل از اتصال کل سیستم سازگاری را بررسی کن." Style="{StaticResource Hint}" Margin="0,12,0,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <StackPanel x:Name="LogsPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Panel}">
+       <StackPanel>
+        <TextBlock Text="خطاهای دامنه و اتصال" FontSize="18" FontWeight="SemiBold"/>
+        <TextBlock Text="خطاهای DNS و شبکه ثبت می‌شوند؛ خطای داخل صفحه HTTPS مثل 403 یا 404 قابل مشاهده نیست. اگر نام دامنه معلوم نباشد، جزئیات اتصال نمایش داده می‌شود." Style="{StaticResource Hint}" Margin="0,8,0,16"/>
+        <DockPanel>
+         <Button Content="خروجی CSV" DockPanel.Dock="Left" Click="ExportLogs"/>
+         <CheckBox x:Name="ErrorsOnly" Content="فقط خطاها و هشدارها" Checked="FilterLogs" Unchecked="FilterLogs" IsChecked="True"/>
+        </DockPanel>
+        <TextBox x:Name="SearchLog" TextChanged="FilterLogs" AutomationProperties.Name="جست‌وجو در گزارش" ToolTip="جست‌وجوی دامنه یا متن خطا" FlowDirection="LeftToRight"/>
+        <DataGrid x:Name="LogGrid" Height="360" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="White" BorderBrush="{DynamicResource Line}" FlowDirection="LeftToRight" EnableRowVirtualization="True" RowHeight="32" SelectionMode="Single">
+         <DataGrid.Columns>
+          <DataGridTextColumn Header="زمان" Binding="{Binding Time,StringFormat=HH:mm:ss}" Width="76"/>
+          <DataGridTextColumn Header="نوع" Binding="{Binding Level}" Width="65"/>
+          <DataGridTextColumn Header="دامنه" Binding="{Binding Domain}" Width="165"/>
+          <DataGridTextColumn Header="جزئیات" Binding="{Binding Message}" Width="*"/>
+         </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock Text="برای دیدن جزئیات کامل، یک سطر را انتخاب کن. حداکثر ۲۰۰۰ رویداد در نمایش نگه داشته می‌شود." Style="{StaticResource Hint}" Margin="0,12,0,0"/>
+        <TextBox Text="{Binding SelectedItem.Message, ElementName=LogGrid}" IsReadOnly="True" TextWrapping="Wrap" MinHeight="85" FlowDirection="LeftToRight"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <StackPanel x:Name="HelpPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Panel}">
+       <StackPanel>
+        <TextBlock Text="شروع روی سرور جدید" FontSize="21" FontWeight="SemiBold"/>
+        <TextBlock Margin="0,14,0,0" Text="۱. کل پوشه برنامه را از ZIP استخراج کن؛ فایل engine را جابه‌جا نکن.&#10;۲. لینک پروکسی را بچسبان یا فایل .conf / .ovpn را وارد کن.&#10;۳. برای تست اولیه، «فقط پروکسی محلی» را انتخاب کن.&#10;۴. برای کل سیستم، کنسول پنل سرور را آماده نگه دار و اتصال را بزن.&#10;۵. اتصال مجدد RDP و تست نشت DNS/IP را روی همان سرور انجام بده."/>
+        <TextBlock Text="پیش‌فرض‌های حفاظت" FontSize="18" FontWeight="SemiBold" Margin="0,24,0,8"/>
+        <TextBlock Text="DNS رمزگذاری‌شده از داخل تونل عبور می‌کند و خروجی مستقیم جایگزین ندارد. IPv6 خروجی اینترنت در این نسخه مسدود است. در HTTP و SOCKS5، UDP مسدود است؛ WireGuard و OpenVPN ترافیک UDP را هم حمل می‌کنند. RDP، ارتباط با سرور VPN، DHCP و DNS اولیه آدرس سرور، استثناهای مشخص هستند. در حالت کل سیستم، اجازه‌های خروجی قبلی فایروال موقتاً غیرفعال می‌شوند و با بازگردانی برمی‌گردند."/>
+        <TextBlock Text="قطع اتصال و بازیابی" FontSize="18" FontWeight="SemiBold" Margin="0,24,0,8"/>
+        <TextBlock Text="با توقف یا بسته‌شدن برنامه، هسته متوقف می‌شود. در حالت کل سیستم فایروال همچنان اینترنت مستقیم را قفل نگه می‌دارد؛ برای آزادسازی، «بازگردانی اینترنت مستقیم» را بزن. در صورت مشکل، از کنسول شرکت سرور برنامه را باز کن و همین دکمه را بزن یا Recover-Network.cmd را با Administrator اجرا کن."/>
+        <TextBlock Text="فایل‌ها و حریم خصوصی" FontSize="18" FontWeight="SemiBold" Margin="0,24,0,8"/>
+        <TextBlock Text="پروفایل‌ها با DPAPI حساب فعلی ویندوز رمزگذاری می‌شوند؛ روی سرور دیگر باید دوباره واردشان کنی. کانفیگ اجرایی موقت با دسترسی محدود ساخته و پس از توقف حذف می‌شود. گزارش‌ها محلی و بدون رمز ذخیره می‌شوند، ولی نام دامنه و IP می‌توانند اطلاعات خصوصی باشند."/>
+        <TextBlock Text="محدودیت نسخه آزمایشی" FontSize="18" FontWeight="SemiBold" Margin="0,24,0,8"/>
+        <TextBlock Text="این نسخه برای Windows Server 2022 x64 با Desktop Experience ساخته شده است. WireGuard تک‌Peer و OpenVPN مبتنی بر TLS پشتیبانی می‌شوند. گزینه‌های ناشناخته و اسکریپت‌های داخل فایل رد می‌شوند. بررسی نهایی نشت و پایداری RDP باید روی سرور مقصد انجام شود؛ تضمین مطلق عدم نشت ارائه نمی‌شود."/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </Grid>
+   </ScrollViewer>
+  </Grid>
+ </Grid>
+</Window>

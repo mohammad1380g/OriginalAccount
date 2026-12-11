@@ -1,0 +1,211 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Sepehr.Core;
+namespace Sepehr.App;
+public partial class MainWindow : Window
+{
+    readonly ObservableCollection<Profile> profiles=[];
+    readonly ObservableCollection<LogEntry> logs=[];
+    readonly Engine engine=new();
+    readonly bool preview;
+    CancellationTokenSource? connectCancel;
+    bool busy, initialized, closing, monitorBusy;
+    readonly DispatcherTimer monitor=new(){Interval=TimeSpan.FromSeconds(15)};
+    readonly object logLock=new();
+    readonly string logPath;
+    bool protectionVerified;
+    public MainWindow(bool previewMode=false)
+    {
+        preview=previewMode;InitializeComponent();
+        ReleaseBadge.Text="نسخه آزمایشی "+typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
+        AdminBadge.Text=Engine.IsAdmin?"دسترسی Administrator":"اجرای عادی • محلی";
+        logPath=Path.Combine(PrivateStore.Root,"events.log");
+        ProfileList.ItemsSource=profiles;LogGrid.ItemsSource=CollectionViewSource.GetDefaultView(logs);
+        if(!preview) {
+            try {
+                var state=PrivateStore.Load();
+                foreach(var p in state.Profiles)profiles.Add(p);
+                var o=state.Options;ListenAddress.Text=o.ListenAddress;ListenPort.Text=o.ListenPort.ToString();LocalUser.Text=o.LocalUsername;LocalPassword.Password=o.LocalPassword;LanClients.Text=o.LanClients;ManagementPeers.Text=o.ManagementPeers;
+                SystemMode.IsChecked=o.SystemMode;LocalMode.IsChecked=!o.SystemMode;
+                ProfileList.SelectedItem=profiles.FirstOrDefault(p=>p.Id==state.Selected)??profiles.FirstOrDefault();
+                // Do not remember console readiness across sessions.
+                ConsoleCheck.IsChecked=false;
+                foreach(var file in Directory.Exists(PrivateStore.Root)?Directory.GetFiles(PrivateStore.Root,"runtime-*.json"):[])File.Delete(file);
+            }catch(Exception){ActionMessage.Text="پروفایل ذخیره‌شده خوانده نشد؛ ممکن است متعلق به حساب ویندوز دیگری باشد. فایل قبلی تا ذخیره جدید حفظ می‌شود.";}
+        }
+        engine.Log+=entry=>Dispatcher.BeginInvoke(()=>AddLog(entry));
+        engine.Status+=s=>Dispatcher.BeginInvoke(()=>StatusText.Text=s);
+        engine.Stopped+=()=>Dispatcher.BeginInvoke(()=>{StopButton.IsEnabled=false;ConnectButton.IsEnabled=true;busy=false;RefreshProtection();});
+        monitor.Tick+=async(_,_)=>{
+            if(!engine.Running || !engine.SystemMode || monitorBusy)return;
+            monitorBusy=true;
+            try{await Engine.Network("Verify");protectionVerified=true;}
+            catch(Exception e){protectionVerified=false;engine.Stop();AddLog(new(DateTime.Now,"خطا","",e.Message));StatusText.Text="سیاست فایروال تغییر کرده؛ حفاظت تأیید نیست.";RefreshProtection();SetBusy(false);}
+            finally{monitorBusy=false;}
+        };
+        monitor.Start();initialized=true;ModeChanged(null,null);RefreshProtection();
+        if(preview) {
+            ImportMessage.Text="نمایش رابط • هیچ اتصال یا تغییری در شبکه انجام نمی‌شود.";
+            ConnectButton.IsEnabled=false;
+        }
+        FilterLogs(null,null);
+    }
+    Profile? Selected => ProfileList.SelectedItem as Profile;
+    void RefreshProtection()
+    {
+        bool locked=File.Exists(Engine.StatePath);
+        ProtectionText.Text=locked?(protectionVerified?"حفاظت ماندگار بررسی شد؛ آزادسازی فقط با «بازگردانی اینترنت مستقیم».":"تنظیمات حفاظت قبلی وجود دارد؛ وضعیت فعلی هنوز تأیید نشده است."):LocalMode.IsChecked==true?"این حالت فقط برنامه‌های تنظیم‌شده روی پروکسی را پوشش می‌دهد.":"حفاظت کل سیستم پس از زدن اتصال فعال می‌شود.";
+    }
+    ConnectOptions Options()=>new(){SystemMode=SystemMode.IsChecked==true,ListenAddress=ListenAddress.Text.Trim(),ListenPort=int.TryParse(ListenPort.Text,out int p)?p:0,LocalUsername=LocalUser.Text.Trim(),LocalPassword=LocalPassword.Password,LanClients=LanClients.Text.Trim(),ManagementPeers=ManagementPeers.Text.Trim(),ConsoleAvailable=ConsoleCheck.IsChecked==true};
+    void Save()
+    {
+        if(preview)return;
+        PrivateStore.Save(new(){Profiles=profiles.ToList(),Options=Options(),Selected=Selected?.Id});
+    }
+    void Add(Profile profile)
+    {
+        if(engine.Running||busy)throw new InvalidOperationException("برای افزودن پروفایل، اتصال را متوقف کن.");
+        profiles.Add(profile);ProfileList.SelectedItem=profile;Save();LinkInput.Clear();
+        ImportMessage.Text="اتصال اضافه شد. "+profile.Name;
+    }
+    void AddLink(object sender,RoutedEventArgs e) {try{Add(Importers.Proxy(LinkInput.Password));}catch(Exception ex){ImportMessage.Text=ex.Message;}}
+    void PasteLink(object sender,RoutedEventArgs e) {try{if(!Clipboard.ContainsText())throw new FormatException("کلیپ‌بورد متن ندارد.");Add(Importers.Proxy(Clipboard.GetText()));}catch(Exception ex){ImportMessage.Text=ex.Message;}}
+    void ImportFile(object sender,RoutedEventArgs e)
+    {
+        var picker=new OpenFileDialog{Filter="VPN profiles (*.conf;*.ovpn)|*.conf;*.ovpn",Multiselect=false};
+        if(picker.ShowDialog()!=true)return;
+        try {
+            if(new FileInfo(picker.FileName).Length>1024*1024)throw new FormatException("فایل بزرگ‌تر از ۱ مگابایت پذیرفته نیست.");
+            var text=File.ReadAllText(picker.FileName);var name=Path.GetFileNameWithoutExtension(picker.FileName);
+            Add(Path.GetExtension(picker.FileName).Equals(".ovpn",StringComparison.OrdinalIgnoreCase)?Importers.OpenVpn(text,name,Path.GetDirectoryName(picker.FileName)):Importers.WireGuard(text,name));
+        }catch(Exception ex){ImportMessage.Text=ex.Message;}
+    }
+    void ProfileChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(ProfileNotes==null)return;
+        var p=Selected;ProfileNotes.Text=p==null?"هنوز اتصالی اضافه نکرده‌ای.":string.Join("\n",p.Notes);
+        AuthPanel.Visibility=p?.Kind=="OpenVPN" && (p.NeedsCredentials||p.Outbound["username"]!=null)?Visibility.Visible:Visibility.Collapsed;
+        VpnUsername.Text=p?.Outbound["username"]?.GetValue<string>()??"";VpnPassword.Password=p?.Outbound["password"]?.GetValue<string>()??"";
+    }
+    void RemoveProfile(object sender,RoutedEventArgs e)
+    {
+        if(Selected==null||busy||engine.Running)return;
+        if(MessageBox.Show("پروفایل انتخاب‌شده از این حساب حذف شود؟","حذف پروفایل",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        profiles.Remove(Selected);ProfileList.SelectedItem=profiles.FirstOrDefault();Save();
+    }
+    void ModeChanged(object? sender,RoutedEventArgs? e)
+    {
+        if(!initialized)return;
+        bool system=SystemMode.IsChecked==true;
+        ConsoleCheck.Visibility=system?Visibility.Visible:Visibility.Collapsed;
+        ModeHint.Text=system?"DNS داخل تونل است؛ IPv6 خروجی مسدود می‌شود. اتصال RDP استثنای مدیریت خواهد بود.":"آدرس پیش‌فرض 127.0.0.1:2080 است. این حالت، ترافیک سایر برنامه‌ها را تغییر نمی‌دهد.";
+        RefreshProtection();
+    }
+    bool ElevateIfNeeded()
+    {
+        if(Engine.IsAdmin)return false;
+        Save();
+        var start=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=true,Verb="runas"};
+        // Release the application mutex by exiting; a short delayed child handles the handoff.
+        start.ArgumentList.Add("--elevated");
+        App.ReleaseMutexForElevation();
+        try{Process.Start(start);closing=true;Close();return true;}
+        catch{App.ReacquireMutex();throw new InvalidOperationException("دسترسی Administrator داده نشد؛ شبکه تغییر نکرد.");}
+    }
+    async void ConnectClick(object sender,RoutedEventArgs e)
+    {
+        if(preview||busy||engine.Running)return;
+        try {
+            var p=Selected??throw new InvalidOperationException("اول یک پروفایل اضافه کن.");
+            if(AuthPanel.Visibility==Visibility.Visible){p.Outbound["username"]=VpnUsername.Text;p.Outbound["password"]=VpnPassword.Password;}
+            var options=Options();options.Validate();
+            if((options.SystemMode||options.ListenAddress!="127.0.0.1")&&ElevateIfNeeded())return;
+            Save();ActionMessage.Text="";SetBusy(true);connectCancel=new();
+            await engine.Start(p,options,connectCancel.Token);
+            protectionVerified=options.SystemMode;
+            RefreshProtection();SetBusy(false);
+        }catch(OperationCanceledException){engine.Stop();StatusText.Text="اتصال متوقف شد.";RefreshProtection();SetBusy(false);}
+        catch(Exception ex){engine.Stop();protectionVerified=false;ActionMessage.Text=ex.Message;AddLog(new(DateTime.Now,"خطا","",ex.Message));StatusText.Text="اتصال برقرار نشد";RefreshProtection();SetBusy(false);}
+    }
+    void SetBusy(bool value)
+    {
+        busy=value;ConnectButton.IsEnabled=!value&&!engine.Running&&!preview;StopButton.IsEnabled=value||engine.Running;
+        ProfileList.IsEnabled=!value&&!engine.Running;SystemMode.IsEnabled=!value&&!engine.Running;LocalMode.IsEnabled=!value&&!engine.Running;RemoveButton.IsEnabled=!value&&!engine.Running;
+        ConnectButton.Content=value?"در حال اتصال…":"اتصال";
+    }
+    async void StopClick(object sender,RoutedEventArgs e)
+    {
+        if(busy){connectCancel?.Cancel();StopButton.IsEnabled=false;StatusText.Text="در حال پایان عملیات و توقف اتصال…";return;}
+        connectCancel?.Cancel();engine.Stop();
+        if(Engine.IsAdmin&&!File.Exists(Engine.StatePath))try{await Engine.Network("LanRemove");}catch{}
+        StatusText.Text="قطع • اتصال متوقف شد";RefreshProtection();SetBusy(false);
+    }
+    async void RestoreClick(object sender,RoutedEventArgs e)
+    {
+        if(preview)return;
+        if(busy){ActionMessage.Text="ابتدا عملیات اتصال را متوقف کن.";return;}
+        try {
+            if(MessageBox.Show("حفاظت فایروال آزاد و تنظیمات قبلی شبکه برگردانده شود؟ پس از آن برنامه‌ها می‌توانند مستقیم به اینترنت وصل شوند.","بازگردانی اینترنت مستقیم",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+            if(ElevateIfNeeded())return;
+            engine.Stop();SetBusy(true);await Engine.Network("Restore");protectionVerified=false;StatusText.Text="تنظیمات قبلی شبکه بازگردانده شد";ActionMessage.Text="";RefreshProtection();
+        }catch(Exception ex){ActionMessage.Text=ex.Message;}
+        finally{SetBusy(false);}
+    }
+    async void InspectClick(object sender,RoutedEventArgs e)
+    {
+        try{NetworkInfo.Text="در حال بررسی…";var result=await Engine.Network("Inspect");NetworkInfo.Text=result.ToJsonString(JsonTools.Options);}
+        catch(Exception ex){NetworkInfo.Text=ex.Message;}
+    }
+    void AddLog(LogEntry entry)
+    {
+        logs.Add(entry);while(logs.Count>2000)logs.RemoveAt(0);
+        if(preview)return;
+        try {
+            lock(logLock) {
+                PrivateStore.SecureDirectory(PrivateStore.Root);
+                if(File.Exists(logPath)&&new FileInfo(logPath).Length>2*1024*1024)File.Move(logPath,logPath+".previous",true);
+                File.AppendAllText(logPath,JsonSerializer.Serialize(entry)+Environment.NewLine,new UTF8Encoding(false));
+            }
+        }catch{}
+    }
+    void FilterLogs(object? sender,RoutedEventArgs? e)
+    {
+        if(LogGrid==null||SearchLog==null||ErrorsOnly==null)return;
+        var view=CollectionViewSource.GetDefaultView(logs);
+        view.Filter=o=>o is LogEntry l && (ErrorsOnly.IsChecked!=true||l.Level!="رویداد") && (SearchLog.Text.Length==0||(l.Domain+" "+l.Message).Contains(SearchLog.Text,StringComparison.OrdinalIgnoreCase));
+    }
+    void ExportLogs(object sender,RoutedEventArgs e)
+    {
+        var picker=new SaveFileDialog{FileName="OriginalAccount-errors.csv",Filter="CSV (*.csv)|*.csv"};
+        if(picker.ShowDialog()!=true)return;
+        try{var rows=CollectionViewSource.GetDefaultView(logs).Cast<LogEntry>().Select(l=>string.Join(",",new[]{l.Time.ToString("O"),l.Level,l.Domain,l.Message}.Select(SafeLog.Csv)));File.WriteAllLines(picker.FileName,new[]{"Time,Level,Domain,Message"}.Concat(rows),new UTF8Encoding(true));}
+        catch(Exception ex){MessageBox.Show(ex.Message);}
+    }
+    void Page(StackPanel target,string title){ConnectPage.Visibility=SettingsPage.Visibility=LogsPage.Visibility=HelpPage.Visibility=Visibility.Collapsed;target.Visibility=Visibility.Visible;PageTitle.Text=title;}
+    void ShowConnect(object sender,RoutedEventArgs e)=>Page(ConnectPage,"اتصال‌ها");
+    void ShowSettings(object sender,RoutedEventArgs e)=>Page(SettingsPage,"آدرس محلی و RDP");
+    void ShowLogs(object sender,RoutedEventArgs e)=>Page(LogsPage,"گزارش خطاها");
+    void ShowHelp(object sender,RoutedEventArgs e)=>Page(HelpPage,"راهنمای استفاده");
+    async void WindowClosing(object? sender,CancelEventArgs e)
+    {
+        if(closing)return;
+        if(busy){e.Cancel=true;ActionMessage.Text="عملیات اتصال را ابتدا متوقف کن.";return;}
+        if(engine.Running && MessageBox.Show("با خروج، اتصال متوقف می‌شود. حفاظت کل سیستم تا بازگردانی دستی باقی می‌ماند. خارج شوی؟","خروج",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes){e.Cancel=true;return;}
+        if(!engine.SystemMode && Engine.IsAdmin && !preview) {
+            e.Cancel=true;monitor.Stop();engine.Dispose();
+            try{await Engine.Network("LanRemove");}catch{}
+            try{Save();}catch{};closing=true;Close();return;
+        }
+        monitor.Stop();engine.Dispose();try{Save();}catch{};closing=true;
+    }
+}
