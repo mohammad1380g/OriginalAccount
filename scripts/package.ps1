@@ -2,7 +2,8 @@ param(
     [string]$Dotnet='dotnet',
     [string]$SevenZip='C:\Program Files\7-Zip\7z.exe',
     [string]$CacheDirectory=(Join-Path $PSScriptRoot '..\.cache'),
-    [string]$OutputDirectory=(Join-Path $PSScriptRoot '..\dist')
+    [string]$OutputDirectory=(Join-Path $PSScriptRoot '..\dist'),
+    [switch]$ValidateWindowsFirewall
 )
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$false
@@ -41,7 +42,7 @@ if((Get-FileHash -LiteralPath $cronetFiles[0].FullName).Hash -ne '605AF9EFEB8DAE
 
 & $Dotnet run --project (Join-Path $root 'Sepehr.Tests\Sepehr.Tests.csproj') -c Release -- $core (Join-Path $session 'core-tests') 2>&1 | Tee-Object -FilePath (Join-Path $stage 'core-tests.txt')
 if($LASTEXITCODE -ne 0){throw 'Core tests failed'}
-& (Join-Path $root 'Sepehr.Tests\Network.Tests.ps1') -WorkDirectory (Join-Path $session 'network-tests') | Tee-Object -FilePath (Join-Path $stage 'network-tests.txt')
+& (Join-Path $root 'Sepehr.Tests\Network.Tests.ps1') -WorkDirectory (Join-Path $session 'network-tests') -ValidateWindowsRules:$ValidateWindowsFirewall | Tee-Object -FilePath (Join-Path $stage 'network-tests.txt')
 & (Join-Path $root 'build.ps1') -Dotnet $Dotnet -Output $stage -Version $version
 if(-not(Test-Path -LiteralPath (Join-Path $stage 'AghaMamadVPN.exe'))){throw 'Application was not published'}
 $manifest=[xml](Get-Content -LiteralPath (Join-Path $root 'Sepehr.App\app.manifest') -Raw)

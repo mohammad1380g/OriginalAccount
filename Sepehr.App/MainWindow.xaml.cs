@@ -19,7 +19,7 @@ public partial class MainWindow : Window
     readonly Engine engine=new();
     readonly bool preview;
     CancellationTokenSource? connectCancel;
-    bool busy, initialized, closing, monitorBusy;
+    bool busy, initialized, closing, monitorBusy, testing;
     readonly DispatcherTimer monitor=new(){Interval=TimeSpan.FromSeconds(15)};
     readonly object logLock=new();
     readonly string logPath;
@@ -44,8 +44,8 @@ public partial class MainWindow : Window
             }catch(Exception){ActionMessage.Text="پروفایل ذخیره‌شده خوانده نشد؛ ممکن است متعلق به حساب ویندوز دیگری باشد. فایل قبلی تا ذخیره جدید حفظ می‌شود.";}
         }
         engine.Log+=entry=>Dispatcher.BeginInvoke(()=>AddLog(entry));
-        engine.Status+=s=>Dispatcher.BeginInvoke(()=>StatusText.Text=s);
-        engine.Stopped+=()=>Dispatcher.BeginInvoke(()=>{StopButton.IsEnabled=false;ConnectButton.IsEnabled=true;busy=false;RefreshProtection();});
+        engine.Status+=s=>{if(Dispatcher.CheckAccess())StatusText.Text=s;else Dispatcher.BeginInvoke(()=>StatusText.Text=s);};
+        engine.Stopped+=()=>Dispatcher.BeginInvoke(()=>{protectionVerified=false;RefreshProtection();if(!busy)SetBusy(false);});
         monitor.Tick+=async(_,_)=>{
             if(!engine.Running || !engine.SystemMode || monitorBusy)return;
             monitorBusy=true;
@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         if(preview) {
             ImportMessage.Text="نمایش رابط • هیچ اتصال یا تغییری در شبکه انجام نمی‌شود.";
             ConnectButton.IsEnabled=false;
+            TestConnectionButton.IsEnabled=false;
         }
         FilterLogs(null,null);
     }
@@ -93,6 +94,7 @@ public partial class MainWindow : Window
     void ProfileChanged(object sender,SelectionChangedEventArgs e)
     {
         if(ProfileNotes==null)return;
+        if(ProbeResultText!=null)ProbeResultText.Text="";
         var p=Selected;ProfileNotes.Text=p==null?"هنوز اتصالی اضافه نکرده‌ای.":string.Join("\n",p.Notes);
         AuthPanel.Visibility=p?.Kind=="OpenVPN" && (p.NeedsCredentials||p.Outbound["username"]!=null)?Visibility.Visible:Visibility.Collapsed;
         VpnUsername.Text=p?.Outbound["username"]?.GetValue<string>()??"";VpnPassword.Password=p?.Outbound["password"]?.GetValue<string>()??"";
@@ -122,6 +124,28 @@ public partial class MainWindow : Window
         try{Process.Start(start);closing=true;Close();return true;}
         catch{App.ReacquireMutex();throw new InvalidOperationException("دسترسی Administrator داده نشد؛ شبکه تغییر نکرد.");}
     }
+    async void TestConnectionClick(object sender,RoutedEventArgs e)
+    {
+        if(preview||busy||engine.Running)return;
+        try {
+            var p=Selected??throw new InvalidOperationException("اول یک پروفایل اضافه کن.");
+            if(AuthPanel.Visibility==Visibility.Visible){p.Outbound["username"]=VpnUsername.Text;p.Outbound["password"]=VpnPassword.Password;}
+            testing=true;ActionMessage.Text="";ProbeResultText.Text="در حال تست پروکسی؛ تنظیمات شبکه ویندوز تغییر نمی‌کند…";
+            SetBusy(true);connectCancel=new();
+            var result=await engine.Test(p,connectCancel.Token);
+            ProbeResultText.Text=$"موفق • تأخیر HTTPS: {result.ElapsedMilliseconds} ms • IP خروجی: {result.ExitAddress}";
+            AddLog(new(DateTime.Now,"رویداد",ConnectionProbe.Target.Host,ProbeResultText.Text));
+            StatusText.Text="تست موفق • اتصال کل سیستم فعال نشده است";
+        } catch(OperationCanceledException) {
+            ProbeResultText.Text=connectCancel?.IsCancellationRequested==true?"تست لغو شد.":"زمان تست تمام شد؛ پاسخی دریافت نشد.";
+            StatusText.Text="تست پایان یافت • اتصال فعال نیست";
+        } catch(Exception ex) {
+            ProbeResultText.Text="تست ناموفق؛ اتصال کل سیستم فعال نشده است.";
+            ActionMessage.Text=ex.Message;AddLog(new(DateTime.Now,"خطا","",ex.Message));StatusText.Text="تست اتصال ناموفق";
+        } finally {
+            testing=false;connectCancel?.Dispose();connectCancel=null;RefreshProtection();SetBusy(false);
+        }
+    }
     async void ConnectClick(object sender,RoutedEventArgs e)
     {
         if(preview||busy||engine.Running)return;
@@ -140,8 +164,11 @@ public partial class MainWindow : Window
     void SetBusy(bool value)
     {
         busy=value;ConnectButton.IsEnabled=!value&&!engine.Running&&!preview;StopButton.IsEnabled=value||engine.Running;
+        TestConnectionButton.IsEnabled=!value&&!engine.Running&&!preview;
         ProfileList.IsEnabled=!value&&!engine.Running;SystemMode.IsEnabled=!value&&!engine.Running;LocalMode.IsEnabled=!value&&!engine.Running;RemoveButton.IsEnabled=!value&&!engine.Running;
-        ConnectButton.Content=value?"در حال اتصال…":"اتصال";
+        ConnectButton.Content=value?(testing?"آزمون در حال اجرا…":"در حال اتصال…"):"اتصال";
+        TestConnectionButton.Content=value&&testing?"در حال تست…":"تست اتصال / پینگ";
+        StopButton.Content=value&&testing?"لغو تست":"توقف اتصال";
     }
     async void StopClick(object sender,RoutedEventArgs e)
     {

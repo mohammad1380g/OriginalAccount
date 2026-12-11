@@ -25,6 +25,13 @@ function Get-NetFirewallRule {
 }
 function New-NetFirewallRule {
  param($Name,$DisplayName,$Group,$Direction,$Action,$Enabled,$Profile,$PolicyStore,$RemoteAddress,$LocalAddress,$Protocol,$LocalPort,$RemotePort,$Program,$Service,$InterfaceAlias,$IcmpType)
+ foreach($scope in @($RemoteAddress)+@($LocalAddress)) {
+  if(-not $scope){continue};$ip=$null
+  if([ipaddress]::TryParse(($scope -split '/')[0],[ref]$ip) -and $ip.AddressFamily -eq 'InterNetworkV6' -and ($ip.Equals([ipaddress]::IPv6Any) -or [ipaddress]::IsLoopback($ip) -or $ip.IsIPv6Multicast)) {
+   throw 'An unspecified, multicast, broadcast, or loopback IPv6 address was specified.'
+  }
+ }
+ if($global:mock.PSObject.Properties.Name -contains 'FailRulePattern' -and $Name -like $global:mock.FailRulePattern){throw 'Injected Windows rule creation failure'}
  $r=[pscustomobject]@{Name=$Name;Group=$Group;Direction=$Direction;Action=$Action;Enabled=[string]$Enabled;PolicyStoreSourceType='Local';RemoteAddress=$RemoteAddress;LocalAddress=$LocalAddress;Protocol=$Protocol;LocalPort=$LocalPort;RemotePort=$RemotePort;Program=$Program;Service=$Service;InterfaceAlias=$InterfaceAlias;IcmpType=$IcmpType}
  $global:mock.Rules+= $r;$global:mock.Calls+= 'Add-'+$Name;Write-Mock;$r
 }

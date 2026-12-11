@@ -18,7 +18,8 @@ function Get-Peers($extra) {
     [pscustomobject]@{Port=$port;Peers=@($peers | Where-Object { $_ -and $_ -notin @('127.0.0.1','::1','0.0.0.0','::') } | Sort-Object -Unique)}
 }
 function New-Allow($name,$direction,$params) {
-    New-NetFirewallRule -Name $name -DisplayName $name -Group $group -Direction $direction -Action Allow -Enabled True -Profile Any -PolicyStore PersistentStore @params | Out-Null
+    try {New-NetFirewallRule -Name $name -DisplayName $name -Group $group -Direction $direction -Action Allow -Enabled True -Profile Any -PolicyStore PersistentStore @params | Out-Null}
+    catch {throw "Firewall rule '$name' could not be created: $($_.Exception.Message)"}
 }
 if($Mode -eq 'Inspect') {
     $rdp=Get-Peers @()
@@ -134,7 +135,9 @@ foreach($ip in @(@($allPeers)+@($plan.LanClients) | Sort-Object -Unique)) {
 }
 $id=[guid]::NewGuid().ToString('N')
 $newPrefix='Sepehr-'+$id+'-'
-New-Allow ($newPrefix+'Loopback') Outbound @{RemoteAddress=@('127.0.0.0/8','::1')}
+# Windows Firewall rejects an explicit IPv6 loopback address in a rule scope.
+# All local listeners used by this application bind to IPv4 loopback.
+New-Allow ($newPrefix+'Loopback') Outbound @{RemoteAddress='127.0.0.0/8'}
 New-Allow ($newPrefix+'Bootstrap') Outbound @{Program=$plan.AppPath;Protocol='TCP';RemoteAddress='1.1.1.1';RemotePort=443}
 foreach($remote in $plan.Remotes) {
     [void][ipaddress]$remote.Address
@@ -149,7 +152,9 @@ if($allPeers.Count -gt 0) {
 }
 # DHCP is restricted to the Windows DHCP service and link bootstrap ports.
 New-Allow ($newPrefix+'DHCP') Outbound @{Program=(Join-Path $env:SystemRoot 'System32\svchost.exe');Service='Dhcp';Protocol='UDP';LocalPort=68;RemotePort=67}
-New-Allow ($newPrefix+'IPv6-NDP') Outbound @{Protocol='ICMPv6';IcmpType=@('133','134','135','136');RemoteAddress=@('fe80::/10','ff02::/16')}
+# Explicit IPv6 multicast scopes are rejected too. Limit this exception to
+# kernel-generated neighbour/router discovery (type and code), never TCP/UDP.
+New-Allow ($newPrefix+'IPv6-NDP') Outbound @{Program='System';Protocol='ICMPv6';IcmpType=@('133:0','134:0','135:0','136:0')}
 if($plan.ListenAddress -ne '127.0.0.1') {
     if(@($plan.LanClients).Count -eq 0){throw 'LAN allowlist is missing.'}
     New-Allow ($newPrefix+'LAN-In') Inbound @{Program=$plan.CorePath;Protocol='TCP';LocalAddress=$plan.ListenAddress;LocalPort=[int]$plan.ListenPort;RemoteAddress=@($plan.LanClients)}

@@ -58,6 +58,37 @@ safe.Parse("INFO [123 0ms] outbound connection to www.example.com:443");
 Assert(safe.Parse("ERROR [123 500ms] connection refused").Domain=="www.example.com","Domain correlated to error connection ID");
 Assert(SafeLog.Csv("=HYPERLINK(\"bad\")").StartsWith("\"'="),"CSV formula injection prevented");
 
+var probeOptions=ConnectionProbe.LocalOptions(30555);
+var secondProbeOptions=ConnectionProbe.LocalOptions(30555);
+Assert(!probeOptions.SystemMode && probeOptions.ListenAddress=="127.0.0.1" && probeOptions.ListenPort==30555 && probeOptions.LocalPassword.Length>=12 && probeOptions.LocalPassword!=secondProbeOptions.LocalPassword,"Probe uses temporary authenticated loopback settings");
+foreach(var profile in new[]{proxy,wireguard,openvpn}) {
+ var probePins=profile.Remotes().Select(r=>new RemotePin(r.Host,"192.0.2.1",r.Port,r.Network)).ToList();
+ var generated=Configuration.Build(profile,probeOptions,probePins,[]);
+ var listeners=generated["inbounds"]!.AsArray();
+ Assert(listeners.Count==1 && listeners[0]!["type"]!.GetValue<string>()=="mixed" && !listeners[0]!["set_system_proxy"]!.GetValue<bool>() && listeners[0]!["listen"]!.GetValue<string>()=="127.0.0.1" && listeners[0]!["users"]!.AsArray().Count==1,"Probe config has no TUN or system proxy: "+profile.Kind);
+}
+using(var handler=new ProbeHandler(HttpStatusCode.OK,"fl=test\nip=198.51.100.55\n"))
+using(var client=new HttpClient(handler)) {
+ var measured=await ConnectionProbe.MeasureAsync(client,CancellationToken.None);
+ Assert(measured.ExitAddress=="198.51.100.55" && measured.ElapsedMilliseconds>=0 && handler.LastUri==ConnectionProbe.Target,"Probe measures HTTPS response and parses exit IP");
+}
+using(var handler=new ProbeHandler(HttpStatusCode.OK,"ip=invalid\n"))
+using(var client=new HttpClient(handler)) {
+ bool rejected=false;try{await ConnectionProbe.MeasureAsync(client,CancellationToken.None);}catch(InvalidOperationException){rejected=true;}
+ Assert(rejected,"Probe rejects a successful HTTP status without a valid exit IP");
+}
+using(var handler=new ProbeHandler(HttpStatusCode.ProxyAuthenticationRequired,""))
+using(var client=new HttpClient(handler)) {
+ bool rejected=false;try{await ConnectionProbe.MeasureAsync(client,CancellationToken.None);}catch(HttpRequestException){rejected=true;}
+ Assert(rejected && handler.Calls==1,"Probe reports proxy authentication failure without direct fallback");
+}
+using(var handler=new ProbeHandler(HttpStatusCode.OK,"ip=198.51.100.55\n",waitForCancellation:true))
+using(var client=new HttpClient(handler))
+using(var cancelled=new CancellationTokenSource(TimeSpan.FromMilliseconds(50))) {
+ bool stopped=false;try{await ConnectionProbe.MeasureAsync(client,cancelled.Token);}catch(OperationCanceledException){stopped=true;}
+ Assert(stopped,"Probe cancellation stops a pending response");
+}
+
 async Task Check(Profile p,ConnectOptions o,string label) {
  var ps=p.Remotes().Select(r=>new RemotePin(r.Host,IPAddress.TryParse(r.Host,out _)?r.Host:"192.0.2.1",r.Port,r.Network)).ToList();
  var path=Path.Combine(work,label+".json");await File.WriteAllTextAsync(path,Configuration.Build(p,o,ps,["198.51.100.40"]).ToJsonString(JsonTools.Options));
@@ -102,3 +133,16 @@ using(var process=Process.Start(runInfo)!) {
  } finally {if(!process.HasExited)process.Kill(true);await process.WaitForExitAsync();mock.Stop();}
 }
 Console.WriteLine($"ALL {passed} CHECKS PASSED");
+
+sealed class ProbeHandler(HttpStatusCode status,string body,bool waitForCancellation=false) : HttpMessageHandler
+{
+ public Uri? LastUri {get;private set;}
+ public int Calls {get;private set;}
+ protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+ {
+  LastUri=request.RequestUri;Calls++;
+  if(waitForCancellation)await Task.Delay(Timeout.Infinite,token);
+  token.ThrowIfCancellationRequested();
+  return new(status){Content=new StringContent(body)};
+ }
+}

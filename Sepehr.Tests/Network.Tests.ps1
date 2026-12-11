@@ -1,4 +1,4 @@
-param([string]$WorkDirectory)
+param([string]$WorkDirectory,[switch]$ValidateWindowsRules)
 $ErrorActionPreference='Stop'
 $production=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Sepehr.App\Network.ps1'))
 $runner=Join-Path $PSScriptRoot 'Network.MockRunner.ps1'
@@ -20,7 +20,8 @@ $initial=[pscustomobject]@{
 $initial | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $fixture -Encoding UTF8
 [pscustomobject]@{CorePath=$core;AppPath=$app;Remotes=@([pscustomobject]@{Host='proxy.example';Address='192.0.2.1';Port=10080;Network='TCP'});ExtraPeers=@();LanClients=@();ListenAddress='127.0.0.1';ListenPort=2080} |
  ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $plan -Encoding UTF8
-function Assert($condition,$name){if(-not $condition){throw "FAIL: $name"};Write-Output "PASS: $name"}
+$script:passed=0
+function Assert($condition,$name){if(-not $condition){throw "FAIL: $name"};$script:passed++;Write-Output "PASS: $name"}
 function Run($mode) {
  $text=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -ProductionScript $production -Fixture $fixture -Mode $mode -PlanPath $plan 2>&1
  if($LASTEXITCODE -ne 0){throw "Mock operation $mode failed: $text"}
@@ -28,6 +29,13 @@ function Run($mode) {
 }
 Run 'Arm' | Out-Null
 $state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
+if($ValidateWindowsRules) {
+ & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Firewall.Compatibility.Tests.ps1') -Fixture $fixture
+ if($LASTEXITCODE -ne 0){throw 'Native Windows Firewall rule validation failed'}
+}
+Assert (($state.Rules|Where-Object Name -like '*Loopback').RemoteAddress -eq '127.0.0.0/8') 'Loopback rule avoids unsupported IPv6 scope'
+$ndp=$state.Rules|Where-Object Name -like '*IPv6-NDP'
+Assert ($ndp.Program -eq 'System' -and $ndp.Protocol -eq 'ICMPv6' -and @($ndp.IcmpType).Count -eq 4 -and @($ndp.IcmpType|Where-Object {$_ -notin @('133:0','134:0','135:0','136:0')}).Count -eq 0) 'IPv6 exception is limited to System discovery messages with code zero'
 Assert (@($state.Profiles|Where-Object DefaultOutboundAction -ne 'Block').Count -eq 0) 'All firewall profiles deny outbound by default'
 Assert (($state.Rules|Where-Object Name -eq 'Existing-Allow').Enabled -eq 'False') 'Preexisting broad outbound allow is disabled'
 Assert (($state.Rules|Where-Object Name -eq 'Existing-Inbound').Enabled -eq 'True') 'Existing inbound policy is preserved'
@@ -72,4 +80,15 @@ $failed=$false;try{Run 'Arm'|Out-Null}catch{$failed=$true}
 Assert $failed 'Unmanageable Group Policy is rejected'
 $state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
 Assert ($state.Calls.Count -eq 0 -and -not(Test-Path (Join-Path $work 'SepehrConnect\network-state.json'))) 'Policy refusal causes no mutation'
-Write-Output 'ALL 20 NETWORK SIMULATION CHECKS PASSED; NO HOST NETWORK CHANGES'
+# A rule creation error must occur before default-deny and leave a recoverable journal.
+$failureFixture=$initial | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+$failureFixture | Add-Member -NotePropertyName FailRulePattern -NotePropertyValue '*Endpoint-*'
+$failureFixture | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $fixture -Encoding UTF8
+$failureMessage='';try{Run 'Arm'|Out-Null}catch{$failureMessage=$_.Exception.Message}
+Assert ($failureMessage -like '*Endpoint-*') 'Rule creation errors identify the failed rule'
+$state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
+Assert (@($state.Profiles|Where-Object DefaultOutboundAction -ne 'Allow').Count -eq 0 -and ($state.Rules|Where-Object Name -eq 'Existing-Allow').Enabled -eq 'True') 'Failed preparation leaves original outbound access unchanged'
+Run 'Restore' | Out-Null
+$state=Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json
+Assert (@($state.Rules|Where-Object Group -eq 'SepehrConnect').Count -eq 0 -and $state.Routes.Count -eq 0 -and -not(Test-Path (Join-Path $work 'SepehrConnect\network-state.json'))) 'Explicit recovery cleans up a failed preparation'
+Write-Output "ALL $script:passed NETWORK SIMULATION CHECKS PASSED; NO HOST ROUTE OR POLICY CHANGES"

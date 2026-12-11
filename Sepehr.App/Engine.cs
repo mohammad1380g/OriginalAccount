@@ -28,6 +28,23 @@ public sealed class Engine : IDisposable
     public static string ScriptPath => Path.Combine(AppContext.BaseDirectory,"Network.ps1");
     public static string AppPath => Environment.ProcessPath!;
     public bool SystemMode {get;private set;}
+    public ProbeResult? LastProbe {get;private set;}
+    public async Task<ProbeResult> Test(Profile profile,CancellationToken cancel)
+    {
+        if(Running)throw new InvalidOperationException("برای تست، اتصال فعلی را متوقف کن.");
+        if(File.Exists(StatePath))throw new InvalidOperationException("تنظیمات حفاظت قبلی باقی مانده است. ابتدا «بازگردانی اینترنت مستقیم» را بزن و سپس تست کن.");
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var reservation=new TcpListener(IPAddress.Loopback,0);
+        int port;
+        try {reservation.Start();port=((IPEndPoint)reservation.LocalEndpoint).Port;}
+        finally {reservation.Stop();}
+        // A temporary authenticated loopback listener only: no TUN, system proxy,
+        // LAN listener, route or firewall commands are used by this branch.
+        var options=ConnectionProbe.LocalOptions(port);
+        try {await Start(profile,options,timeout.Token);return LastProbe??throw new InvalidOperationException("آزمون اتصال نتیجه نداد.");}
+        finally {Stop();}
+    }
     public static async Task<JsonObject> Network(string mode,GuardPlan? plan=null,CancellationToken cancel=default)
     {
         string? planPath=null;
@@ -66,7 +83,7 @@ public sealed class Engine : IDisposable
     public async Task Start(Profile profile,ConnectOptions options,CancellationToken cancel)
     {
         if(Running)throw new InvalidOperationException("اتصال قبلی را متوقف کن.");
-        VerifyCore();options.Validate();SystemMode=options.SystemMode;safeLog=new(profile,options);stopping=false;
+        VerifyCore();options.Validate();SystemMode=options.SystemMode;LastProbe=null;safeLog=new(profile,options);stopping=false;
         if(options.SystemMode && !IsAdmin)throw new InvalidOperationException("حالت کل سیستم به اجرای Administrator نیاز دارد.");
         if(!options.SystemMode && File.Exists(StatePath))throw new InvalidOperationException("ابتدا حفاظت قبلی کل سیستم را با دکمه بازگردانی آزاد کن.");
         Status?.Invoke("یافتن سرور با DNS رمزگذاری‌شده…");
@@ -115,12 +132,20 @@ public sealed class Engine : IDisposable
             await Network("Verify");
         }
         var healthPort=options.ListenAddress=="127.0.0.1"?options.ListenPort:2081;
+        bool listening=false;
+        for(int i=0;i<60;i++) {
+            cancel.ThrowIfCancellationRequested();
+            if(Process.HasExited)throw new InvalidOperationException("هسته پیش از آماده‌شدن پروکسی متوقف شد؛ گزارش را ببین.");
+            try {using var probe=new TcpClient();await probe.ConnectAsync(IPAddress.Loopback,healthPort,cancel);listening=true;break;}
+            catch(SocketException){await Task.Delay(100,cancel);}
+        }
+        if(!listening)throw new InvalidOperationException("پورت پروکسی محلی در زمان مقرر آماده نشد.");
         using(var client=new HttpClient(new HttpClientHandler {
-            UseProxy=true,Proxy=new WebProxy("http://127.0.0.1:"+healthPort) { Credentials=healthPort==options.ListenPort&&options.LocalUsername.Length>0?new NetworkCredential(options.LocalUsername,options.LocalPassword):null }
-        }){Timeout=TimeSpan.FromSeconds(35)}) {
+            UseProxy=true,AllowAutoRedirect=false,Proxy=new WebProxy("http://127.0.0.1:"+healthPort) { Credentials=healthPort==options.ListenPort&&options.LocalUsername.Length>0?new NetworkCredential(options.LocalUsername,options.LocalPassword):null }
+        }){Timeout=TimeSpan.FromSeconds(35),MaxResponseContentBufferSize=65536}) {
             Status?.Invoke("آزمایش خروجی امن…");
-            var result=await client.GetStringAsync("https://www.cloudflare.com/cdn-cgi/trace",cancel);
-            var address=result.Split('\n').FirstOrDefault(l=>l.StartsWith("ip="))?[3..]??"نامشخص";
+            LastProbe=await ConnectionProbe.MeasureAsync(client,cancel);
+            var address=LastProbe.ExitAddress;
             Log?.Invoke(new(DateTime.Now,"رویداد","", "آزمون نام دامنه و HTTPS از تونل موفق شد. IP خروجی: "+address));
             Status?.Invoke("متصل • IP خروجی "+address);
         }
